@@ -5,14 +5,31 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from matplotlib.colors import LogNorm, Normalize
 from matplotlib.ticker import MaxNLocator
+from mpl_toolkits.axes_grid1 import make_axes_locatable
 
 
 class MapCanvas(FigureCanvasQTAgg):
     def __init__(self):
-        self.figure = Figure(layout="constrained")
+        self.figure = Figure()
         super().__init__(self.figure)
+
         self.axes = self.figure.add_subplot(111)
+
+        # When equal aspect reduces the axes width, keep the map on
+        # the left side of the available drawing area.
+        self.axes.set_anchor("W")
+
         self._colorbar = None
+        self._colorbar_axes = None
+
+        # Reserve ordinary outer margins. The colorbar is attached
+        # directly to the map axes later.
+        self.figure.subplots_adjust(
+            left=0.06,
+            right=0.96,
+            bottom=0.08,
+            top=0.94,
+        )
 
     def show_array(
         self,
@@ -25,7 +42,12 @@ class MapCanvas(FigureCanvasQTAgg):
             self._colorbar.remove()
             self._colorbar = None
 
+        if self._colorbar_axes is not None:
+            self._colorbar_axes.remove()
+            self._colorbar_axes = None
+
         self.axes.clear()
+        self.axes.set_anchor("W")
 
         arr = np.ma.masked_invalid(
             np.asarray(values, dtype=float)
@@ -51,6 +73,8 @@ class MapCanvas(FigureCanvasQTAgg):
             interpolation="nearest",
         )
 
+        self.axes.set_anchor("W")
+
         if contours and valid.size > 2:
             levels = self._make_contour_levels(
                 valid,
@@ -75,13 +99,20 @@ class MapCanvas(FigureCanvasQTAgg):
         self.axes.set_xlabel("Column")
         self.axes.set_ylabel("Row")
 
+        divider = make_axes_locatable(self.axes)
+
+        self._colorbar_axes = divider.append_axes(
+            "right",
+            size="4%",
+            pad=0.12,
+        )
+
         self._colorbar = self.figure.colorbar(
             image,
-            ax=self.axes,
-            label="Value",
-            fraction=0.046,
-            pad=0.04,
+            cax=self._colorbar_axes,
         )
+
+        self._colorbar.set_label("Value")
 
         self.draw_idle()
 

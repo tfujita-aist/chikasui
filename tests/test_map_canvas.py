@@ -39,3 +39,10 @@ def test_constant_values_have_no_contours():
     )
 
     assert levels.size == 0
+
+
+def test_map_axes_are_left_anchored(qtbot):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    assert canvas.axes.get_anchor() == "W"
