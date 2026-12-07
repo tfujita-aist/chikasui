@@ -3,11 +3,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QProcess, QSettings
+from PySide6.QtCore import QProcess, QSettings, Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDockWidget,
     QFileDialog,
     QFormLayout,
     QLabel,
@@ -16,7 +17,6 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSpinBox,
-    QSplitter,
     QStatusBar,
     QTabWidget,
     QToolBar,
@@ -42,30 +42,46 @@ class MainWindow(QMainWindow):
         self.process.finished.connect(self._run_finished)
         self._build_ui()
         self._build_actions()
+        self._restore_window_state()
 
     def _build_ui(self):
         self.canvas = MapCanvas()
+
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
+
         self.tabs = QTabWidget()
         self.tabs.addTab(self.canvas, "Map")
         self.tabs.addTab(self.log, "Run log")
 
-        panel = QWidget()
-        form = QFormLayout(panel)
+        # The map/log tabs occupy the central workspace.
+        self.setCentralWidget(self.tabs)
+
+        # Right-side properties panel.
+        properties_panel = QWidget()
+        form = QFormLayout(properties_panel)
+        form.setContentsMargins(8, 8, 8, 8)
+
         self.file_label = QLabel("No file open")
+        self.file_label.setWordWrap(True)
+
         self.time_combo = QComboBox()
         self.time_combo.currentIndexChanged.connect(self.refresh_view)
+
         self.layer_spin = QSpinBox()
         self.layer_spin.setMinimum(1)
         self.layer_spin.valueChanged.connect(self.refresh_view)
+
         self.log_check = QCheckBox("Logarithmic")
         self.log_check.toggled.connect(self.refresh_view)
+
         self.contour_check = QCheckBox("Show contours")
         self.contour_check.setChecked(True)
         self.contour_check.toggled.connect(self.refresh_view)
+
         self.export_button = QPushButton("Export current layer to CSV")
         self.export_button.clicked.connect(self.export_csv)
+
         form.addRow("File", self.file_label)
         form.addRow("Time", self.time_combo)
         form.addRow("Layer", self.layer_spin)
@@ -73,11 +89,19 @@ class MainWindow(QMainWindow):
         form.addRow("Contours", self.contour_check)
         form.addRow(self.export_button)
 
-        splitter = QSplitter()
-        splitter.addWidget(panel)
-        splitter.addWidget(self.tabs)
-        splitter.setStretchFactor(1, 1)
-        self.setCentralWidget(splitter)
+        self.properties_dock = QDockWidget("Properties", self)
+        self.properties_dock.setObjectName("propertiesDock")
+        self.properties_dock.setAllowedAreas(
+            Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea
+        )
+        self.properties_dock.setWidget(properties_panel)
+        self.properties_dock.setMinimumWidth(220)
+
+        self.addDockWidget(
+            Qt.RightDockWidgetArea,
+            self.properties_dock,
+        )
+
         self.setStatusBar(QStatusBar())
 
     def _build_actions(self):
@@ -92,6 +116,28 @@ class MainWindow(QMainWindow):
         stop_action = QAction("Stop", self)
         stop_action.triggered.connect(self.process.kill)
         toolbar.addAction(stop_action)
+
+    def _restore_window_state(self):
+        geometry = self.settings.value("windowGeometry")
+        state = self.settings.value("windowState")
+
+        if geometry is not None:
+            self.restoreGeometry(geometry)
+
+        if state is not None:
+            self.restoreState(state)
+
+
+    def closeEvent(self, event):
+        self.settings.setValue(
+            "windowGeometry",
+            self.saveGeometry(),
+        )
+        self.settings.setValue(
+            "windowState",
+            self.saveState(),
+        )
+        super().closeEvent(event)
 
     def open_file(self):
         start = self.settings.value("lastDirectory", str(Path.home()))
