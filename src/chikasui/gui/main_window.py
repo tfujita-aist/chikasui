@@ -65,6 +65,8 @@ class MainWindow(QMainWindow):
         self.process = QProcess(self)
         self.process.readyReadStandardOutput.connect(self._read_stdout)
         self.process.readyReadStandardError.connect(self._read_stderr)
+        self.process.started.connect(self._run_started)
+        self.process.errorOccurred.connect(self._run_error)
         self.process.finished.connect(self._run_finished)
         self._build_ui()
         self._build_actions()
@@ -354,12 +356,20 @@ class MainWindow(QMainWindow):
         open_action = QAction("Open result", self)
         open_action.triggered.connect(self.open_file)
         toolbar.addAction(open_action)
-        run_action = QAction("Run external model", self)
-        run_action.triggered.connect(self.run_external)
-        toolbar.addAction(run_action)
-        stop_action = QAction("Stop", self)
-        stop_action.triggered.connect(self.process.kill)
-        toolbar.addAction(stop_action)
+        self.run_action = QAction(
+            "Run external model",
+            self,
+        )
+        self.run_action.triggered.connect(self.run_external)
+        toolbar.addAction(self.run_action)
+
+        self.stop_action = QAction(
+            "Stop",
+            self,
+        )
+        self.stop_action.setEnabled(False)
+        self.stop_action.triggered.connect(self.stop_external)
+        toolbar.addAction(self.stop_action)
 
     def _restore_window_state(self):
         geometry = self.settings.value("windowGeometry")
@@ -581,29 +591,124 @@ class MainWindow(QMainWindow):
         np.savetxt(path, self.current_array, delimiter=",", fmt="%.10g")
         self.statusBar().showMessage(f"Exported {path}", 5000)
 
-    def run_external(self):
-        executable, _ = QFileDialog.getOpenFileName(self, "Select USGS executable")
+    def _start_external_process(
+        self,
+        executable: str,
+        workspace: str,
+        arguments: list[str] | None = None,
+    ) -> None:
+        """Start an external model process asynchronously."""
+        if self.process.state() != QProcess.NotRunning:
+            self.statusBar().showMessage(
+                "Another simulation process is already running.",
+                5000,
+            )
+            return
+
+        if arguments is None:
+            arguments = []
+
+        self.log.clear()
+        self.log.appendPlainText(
+            f"Executable: {executable}\nWorkspace: {workspace}\nArguments: {arguments}\n"
+        )
+        self.tabs.setCurrentWidget(self.log)
+
+        self.run_action.setEnabled(False)
+        self.stop_action.setEnabled(True)
+
+        self.process.setWorkingDirectory(workspace)
+        self.process.start(
+            executable,
+            arguments,
+        )
+
+    def run_external(self) -> None:
+        executable, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select USGS executable",
+        )
+
         if not executable:
             return
-        workspace = QFileDialog.getExistingDirectory(self, "Select model workspace")
+
+        workspace = QFileDialog.getExistingDirectory(
+            self,
+            "Select model workspace",
+        )
+
         if not workspace:
             return
-        self.log.clear()
-        self.tabs.setCurrentWidget(self.log)
-        self.process.setWorkingDirectory(workspace)
-        self.process.start(executable, [])
-        if not self.process.waitForStarted(3000):
-            QMessageBox.critical(self, "Run failed", self.process.errorString())
 
-    def _read_stdout(self):
-        self.log.appendPlainText(
-            bytes(self.process.readAllStandardOutput()).decode(errors="replace")
+        self._start_external_process(
+            executable=executable,
+            workspace=workspace,
         )
 
-    def _read_stderr(self):
-        self.log.appendPlainText(
-            bytes(self.process.readAllStandardError()).decode(errors="replace")
+    def stop_external(self) -> None:
+        """Request termination of the running external process."""
+        if self.process.state() == QProcess.NotRunning:
+            return
+
+        self.log.appendPlainText("\nTermination requested.")
+        self.statusBar().showMessage("Stopping simulation process...")
+
+        self.process.terminate()
+
+    def _run_started(self) -> None:
+        """Handle successful process startup."""
+        self.log.appendPlainText("Process started.\n")
+        self.statusBar().showMessage("Simulation process started.")
+
+    def _run_error(
+        self,
+        error: QProcess.ProcessError,
+    ) -> None:
+        """Handle a process startup or runtime error."""
+        message = self.process.errorString()
+
+        self.log.appendPlainText(f"\nProcess error:\nType: {error}\nMessage: {message}\n")
+
+        self.run_action.setEnabled(True)
+        self.stop_action.setEnabled(False)
+
+        self.statusBar().showMessage(
+            "Simulation process failed.",
+            5000,
         )
 
-    def _run_finished(self, exit_code, exit_status):
-        self.log.appendPlainText(f"\nProcess finished: code={exit_code}, status={exit_status}")
+    def _read_stdout(self) -> None:
+        output = bytes(self.process.readAllStandardOutput()).decode(errors="replace")
+
+        if output:
+            self.log.appendPlainText(output.rstrip("\n"))
+
+    def _read_stderr(self) -> None:
+        output = bytes(self.process.readAllStandardError()).decode(errors="replace")
+
+        if output:
+            self.log.appendPlainText(output.rstrip("\n"))
+
+    def _run_finished(
+        self,
+        exit_code: int,
+        exit_status: QProcess.ExitStatus,
+    ) -> None:
+        """Handle normal or abnormal process completion."""
+        self.run_action.setEnabled(True)
+        self.stop_action.setEnabled(False)
+
+        self.log.appendPlainText(
+            f"\nProcess finished:\nExit code: {exit_code}\nExit status: {exit_status}"
+        )
+
+        if exit_status == QProcess.NormalExit and exit_code == 0:
+            self.statusBar().showMessage(
+                "Simulation process completed successfully.",
+                5000,
+            )
+        else:
+            self.statusBar().showMessage(
+                "Simulation process ended with an error.",
+                5000,
+            )

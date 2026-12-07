@@ -96,6 +96,30 @@ For each real test case, retain:
 - originating OS/compiler if known;
 - a reference screenshot or exported values from the current trusted viewer.
 
+
+## Manual external-process test
+
+On macOS or Linux:
+
+```bash
+chmod +x tests/manual/fake_runner.sh
+chikasui
+```
+In Chikasui:
+
+1. Select Run external model.
+2. Select tests/manual/fake_runner.sh.
+3. Select the repository root as the workspace.
+4. Confirm that stdout and stderr appear in the Run log.
+5. Confirm that the GUI remains responsive while the process runs.
+
+Use tests/manual/fake_long_runner.sh to test the Stop action.
+
+On Windows, select:
+```bash
+tests\manual\fake_runner.bat
+```
+
 ## License
 
 MIT. Dependencies retain their own licenses.
