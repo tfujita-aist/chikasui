@@ -1,0 +1,189 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import QProcess, QSettings
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QFormLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSpinBox,
+    QSplitter,
+    QStatusBar,
+    QTabWidget,
+    QToolBar,
+    QWidget,
+)
+
+from chikasui.gui.map_canvas import MapCanvas
+from chikasui.readers.detect import open_result
+from chikasui.readers.modpath import ParticleResult
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Chikasui 0.1.0")
+        self.resize(1250, 800)
+        self.settings = QSettings("Chikasui", "Chikasui")
+        self.result = None
+        self.current_array: np.ndarray | None = None
+        self.process = QProcess(self)
+        self.process.readyReadStandardOutput.connect(self._read_stdout)
+        self.process.readyReadStandardError.connect(self._read_stderr)
+        self.process.finished.connect(self._run_finished)
+        self._build_ui()
+        self._build_actions()
+
+    def _build_ui(self):
+        self.canvas = MapCanvas()
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.canvas, "Map")
+        self.tabs.addTab(self.log, "Run log")
+
+        panel = QWidget()
+        form = QFormLayout(panel)
+        self.file_label = QLabel("No file open")
+        self.time_combo = QComboBox()
+        self.time_combo.currentIndexChanged.connect(self.refresh_view)
+        self.layer_spin = QSpinBox()
+        self.layer_spin.setMinimum(1)
+        self.layer_spin.valueChanged.connect(self.refresh_view)
+        self.log_check = QCheckBox("Logarithmic")
+        self.log_check.toggled.connect(self.refresh_view)
+        self.contour_check = QCheckBox("Show contours")
+        self.contour_check.setChecked(True)
+        self.contour_check.toggled.connect(self.refresh_view)
+        self.export_button = QPushButton("Export current layer to CSV")
+        self.export_button.clicked.connect(self.export_csv)
+        form.addRow("File", self.file_label)
+        form.addRow("Time", self.time_combo)
+        form.addRow("Layer", self.layer_spin)
+        form.addRow("Scale", self.log_check)
+        form.addRow("Contours", self.contour_check)
+        form.addRow(self.export_button)
+
+        splitter = QSplitter()
+        splitter.addWidget(panel)
+        splitter.addWidget(self.tabs)
+        splitter.setStretchFactor(1, 1)
+        self.setCentralWidget(splitter)
+        self.setStatusBar(QStatusBar())
+
+    def _build_actions(self):
+        toolbar = QToolBar("Main")
+        self.addToolBar(toolbar)
+        open_action = QAction("Open result", self)
+        open_action.triggered.connect(self.open_file)
+        toolbar.addAction(open_action)
+        run_action = QAction("Run external model", self)
+        run_action.triggered.connect(self.run_external)
+        toolbar.addAction(run_action)
+        stop_action = QAction("Stop", self)
+        stop_action.triggered.connect(self.process.kill)
+        toolbar.addAction(stop_action)
+
+    def open_file(self):
+        start = self.settings.value("lastDirectory", str(Path.home()))
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open groundwater result",
+            start,
+            "Groundwater results (*.UCN *.ucn *.hds *.hed *.bhd *.fhd *.hff *.pth *.ept);;All files (*)",
+        )
+        if not path:
+            return
+        self.settings.setValue("lastDirectory", str(Path(path).parent))
+        try:
+            if self.result and hasattr(self.result, "close"):
+                self.result.close()
+            self.result = open_result(path)
+            self.file_label.setText(Path(path).name)
+            if isinstance(self.result, ParticleResult):
+                self._show_particle_summary()
+                return
+            self.time_combo.clear()
+            for value in self.result.metadata.times:
+                self.time_combo.addItem(f"{value:g}", value)
+            shape = self.result.metadata.shape or (1, 1, 1)
+            nlay = shape[0] if len(shape) == 3 else 1
+            self.layer_spin.setRange(1, max(1, nlay))
+            self.statusBar().showMessage(
+                f"{self.result.metadata.kind}; shape={shape}; precision={self.result.metadata.precision}"
+            )
+            self.refresh_view()
+        except Exception as exc:
+            QMessageBox.critical(self, "Cannot open result", str(exc))
+
+    def refresh_view(self):
+        if self.result is None or isinstance(self.result, ParticleResult):
+            return
+        if self.time_combo.count() == 0:
+            return
+        time = float(self.time_combo.currentData())
+        array = np.asarray(self.result.get_array(time))
+        if array.ndim == 3:
+            layer = min(self.layer_spin.value() - 1, array.shape[0] - 1)
+            view = array[layer]
+        elif array.ndim == 2:
+            view = array
+        else:
+            QMessageBox.warning(self, "Unsupported shape", f"Array shape {array.shape} is not supported")
+            return
+        view = np.where(np.abs(view) > 1e29, np.nan, view)
+        self.current_array = view
+        title = f"{self.result.metadata.label} | time={time:g} | layer={self.layer_spin.value()}"
+        self.canvas.show_array(view, title, self.log_check.isChecked(), self.contour_check.isChecked())
+
+    def _show_particle_summary(self):
+        data = self.result.data
+        self.tabs.setCurrentWidget(self.log)
+        self.log.setPlainText(
+            f"{self.result.kind}\nFile: {self.result.path}\n"
+            f"Records/particle groups: {len(data)}\n"
+            "Pilot release: particle map overlay is scheduled for the next milestone."
+        )
+        self.statusBar().showMessage(self.result.kind)
+
+    def export_csv(self):
+        if self.current_array is None:
+            QMessageBox.information(self, "Nothing to export", "Open an array result first.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export CSV", "layer.csv", "CSV (*.csv)")
+        if not path:
+            return
+        np.savetxt(path, self.current_array, delimiter=",", fmt="%.10g")
+        self.statusBar().showMessage(f"Exported {path}", 5000)
+
+    def run_external(self):
+        executable, _ = QFileDialog.getOpenFileName(self, "Select USGS executable")
+        if not executable:
+            return
+        workspace = QFileDialog.getExistingDirectory(self, "Select model workspace")
+        if not workspace:
+            return
+        self.log.clear()
+        self.tabs.setCurrentWidget(self.log)
+        self.process.setWorkingDirectory(workspace)
+        self.process.start(executable, [])
+        if not self.process.waitForStarted(3000):
+            QMessageBox.critical(self, "Run failed", self.process.errorString())
+
+    def _read_stdout(self):
+        self.log.appendPlainText(bytes(self.process.readAllStandardOutput()).decode(errors="replace"))
+
+    def _read_stderr(self):
+        self.log.appendPlainText(bytes(self.process.readAllStandardError()).decode(errors="replace"))
+
+    def _run_finished(self, exit_code, exit_status):
+        self.log.appendPlainText(f"\nProcess finished: code={exit_code}, status={exit_status}")
