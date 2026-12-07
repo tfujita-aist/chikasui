@@ -28,6 +28,9 @@ from chikasui.gui.map_canvas import MapCanvas
 from chikasui.gui.scientific_spinbox import ScientificDoubleSpinBox
 from chikasui.readers.detect import open_result
 from chikasui.readers.modpath import ParticleResult
+from chikasui.visualization.settings import (
+    ColorScaleSettings,
+)
 
 COLORMAP_NAMES = (
     "viridis",
@@ -54,10 +57,7 @@ class MainWindow(QMainWindow):
         self.settings = QSettings("Chikasui", "Chikasui")
         self.result = None
         self.current_array: np.ndarray | None = None
-        self._committed_minimum = 0.0
-        self._committed_maximum = 1.0
-        self._committed_tick_interval = 0.1
-        self._committed_log_scale = False
+        self._color_scale = ColorScaleSettings()
         self._updating_color_controls = False
         self.process = QProcess(self)
         self.process.readyReadStandardOutput.connect(self._read_stdout)
@@ -132,8 +132,8 @@ class MainWindow(QMainWindow):
             )
             return
 
-        self._committed_minimum = minimum
-        self._committed_maximum = maximum
+        self._color_scale.minimum = minimum
+        self._color_scale.maximum = maximum
 
         self.refresh_view()
 
@@ -144,11 +144,11 @@ class MainWindow(QMainWindow):
         try:
             self._set_spinbox_value(
                 self.minimum_spin,
-                self._committed_minimum,
+                self._color_scale.minimum,
             )
             self._set_spinbox_value(
                 self.maximum_spin,
-                self._committed_maximum,
+                self._color_scale.maximum,
             )
         finally:
             self._updating_color_controls = False
@@ -169,7 +169,7 @@ class MainWindow(QMainWindow):
         if interval <= 0.0:
             self._set_spinbox_value(
                 self.tick_interval_spin,
-                self._committed_tick_interval,
+                self._color_scale.tick_interval,
             )
             self.statusBar().showMessage(
                 "Tick interval must be greater than zero.",
@@ -177,7 +177,7 @@ class MainWindow(QMainWindow):
             )
             return
 
-        self._committed_tick_interval = interval
+        self._color_scale.tick_interval = interval
         self.refresh_view()
 
     def _commit_log_scale(
@@ -191,7 +191,7 @@ class MainWindow(QMainWindow):
         if checked and not self.auto_range_check.isChecked() and self.minimum_spin.value() <= 0.0:
             self._set_checkbox_value(
                 self.log_check,
-                self._committed_log_scale,
+                self._color_scale.logarithmic,
             )
             self._update_color_range_controls()
 
@@ -201,7 +201,7 @@ class MainWindow(QMainWindow):
             )
             return
 
-        self._committed_log_scale = checked
+        self._color_scale.logarithmic = checked
         self._update_color_range_controls()
         self.refresh_view()
 
@@ -221,10 +221,10 @@ class MainWindow(QMainWindow):
 
         # Switching from automatic to manual starts from the
         # exact limits currently displayed by the colorbar.
-        self._committed_minimum = self.minimum_spin.value()
-        self._committed_maximum = self.maximum_spin.value()
-        self._committed_tick_interval = self.tick_interval_spin.value()
-        self._committed_log_scale = self.log_check.isChecked()
+        self._color_scale.minimum = self.minimum_spin.value()
+        self._color_scale.maximum = self.maximum_spin.value()
+        self._color_scale.tick_interval = self.tick_interval_spin.value()
+        self._color_scale.logarithmic = self.log_check.isChecked()
 
         self.refresh_view()
 
@@ -487,8 +487,8 @@ class MainWindow(QMainWindow):
             finally:
                 self._updating_color_controls = False
 
-            self._committed_minimum = automatic_minimum
-            self._committed_maximum = automatic_maximum
+            self._color_scale.minimum = automatic_minimum
+            self._color_scale.maximum = automatic_maximum
 
         self.current_array = view
         title = f"{self.result.metadata.label} | time={time:g} | layer={self.layer_spin.value()}"
@@ -505,11 +505,11 @@ class MainWindow(QMainWindow):
         tick_interval = None
 
         if not automatic_range:
-            minimum = self._committed_minimum
-            maximum = self._committed_maximum
+            minimum = self._color_scale.minimum
+            maximum = self._color_scale.maximum
 
             if not self.log_check.isChecked():
-                tick_interval = self._committed_tick_interval
+                tick_interval = self._color_scale.tick_interval
 
         try:
             self.canvas.show_array(
@@ -528,7 +528,7 @@ class MainWindow(QMainWindow):
             self._restore_committed_color_range()
             self._set_checkbox_value(
                 self.log_check,
-                self._committed_log_scale,
+                self._color_scale.logarithmic,
             )
             self._update_color_range_controls()
 
@@ -538,7 +538,7 @@ class MainWindow(QMainWindow):
             )
             return
 
-        self._committed_log_scale = self.log_check.isChecked()
+        self._color_scale.logarithmic = self.log_check.isChecked()
 
     def _show_particle_summary(self):
         data = self.result.data

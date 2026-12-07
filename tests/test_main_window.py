@@ -9,8 +9,8 @@ def test_invalid_manual_range_is_restored(qtbot):
 
     window.auto_range_check.setChecked(False)
 
-    window._committed_minimum = 0.0
-    window._committed_maximum = 1.0
+    window._color_scale.minimum = 0.0
+    window._color_scale.maximum = 1.0
 
     window.minimum_spin.setValue(0.8)
     window.maximum_spin.setValue(0.5)
@@ -27,9 +27,9 @@ def test_invalid_log_scale_toggle_is_restored(qtbot):
 
     window.auto_range_check.setChecked(False)
 
-    window._committed_minimum = 0.0
-    window._committed_maximum = 1.0
-    window._committed_log_scale = False
+    window._color_scale.minimum = 0.0
+    window._color_scale.maximum = 1.0
+    window._color_scale.logarithmic = False
 
     window.minimum_spin.setValue(0.0)
     window.maximum_spin.setValue(1.0)
