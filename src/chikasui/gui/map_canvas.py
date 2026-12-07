@@ -4,7 +4,7 @@ import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.colors import LogNorm, Normalize
 from matplotlib.figure import Figure
-from matplotlib.ticker import MaxNLocator
+from matplotlib.ticker import MaxNLocator, MultipleLocator
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 
 
@@ -47,6 +47,9 @@ class MapCanvas(FigureCanvasQTAgg):
         log_scale: bool = False,
         contours: bool = True,
         colormap: str = "viridis",
+        minimum: float | None = None,
+        maximum: float | None = None,
+        tick_interval: float | None = None,
     ) -> None:
         self._remove_colorbar()
 
@@ -64,7 +67,12 @@ class MapCanvas(FigureCanvasQTAgg):
             self.draw_idle()
             return
 
-        norm = self._make_norm(valid, log_scale)
+        norm = self._make_norm(
+            valid,
+            log_scale,
+            minimum=minimum,
+            maximum=maximum,
+        )
 
         image = self.axes.imshow(
             arr,
@@ -116,25 +124,50 @@ class MapCanvas(FigureCanvasQTAgg):
 
         self._colorbar.set_label("Value")
 
+        if tick_interval is not None and tick_interval > 0.0 and not log_scale:
+            self._colorbar.locator = MultipleLocator(tick_interval)
+            self._colorbar.update_ticks()
+
         self.draw_idle()
 
     @staticmethod
     def _make_norm(
         valid: np.ndarray,
         log_scale: bool,
+        minimum: float | None = None,
+        maximum: float | None = None,
     ):
+        data_minimum = float(valid.min())
+        data_maximum = float(valid.max())
+
+        vmin = data_minimum if minimum is None else float(minimum)
+        vmax = data_maximum if maximum is None else float(maximum)
+
+        if vmax <= vmin:
+            raise ValueError("Color scale maximum must be greater than minimum.")
+
         if log_scale:
             positive = valid[valid > 0.0]
 
-            if positive.size:
-                return LogNorm(
-                    vmin=float(positive.min()),
-                    vmax=float(positive.max()),
-                )
+            if positive.size == 0:
+                raise ValueError("Logarithmic scale requires positive values.")
+
+            if minimum is None:
+                vmin = float(positive.min())
+
+            if vmin <= 0.0:
+                raise ValueError("Logarithmic scale minimum must be greater than zero.")
+
+            return LogNorm(
+                vmin=vmin,
+                vmax=vmax,
+                clip=False,
+            )
 
         return Normalize(
-            vmin=float(valid.min()),
-            vmax=float(valid.max()),
+            vmin=vmin,
+            vmax=vmax,
+            clip=False,
         )
 
     @staticmethod

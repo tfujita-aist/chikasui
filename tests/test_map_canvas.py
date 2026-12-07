@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from chikasui.gui.map_canvas import MapCanvas
 
@@ -101,3 +102,47 @@ def test_multiple_renders_do_not_accumulate_axes(qtbot):
 
         # One map axes and one colorbar axes.
         assert len(canvas.figure.axes) == 2
+
+
+def test_manual_linear_color_range():
+    values = np.array([0.0, 0.5, 1.0])
+
+    norm = MapCanvas._make_norm(
+        values,
+        log_scale=False,
+        minimum=0.2,
+        maximum=0.8,
+    )
+
+    assert norm.vmin == pytest.approx(0.2)
+    assert norm.vmax == pytest.approx(0.8)
+
+
+def test_invalid_manual_color_range():
+    values = np.array([0.0, 0.5, 1.0])
+
+    with pytest.raises(
+        ValueError,
+        match="maximum must be greater",
+    ):
+        MapCanvas._make_norm(
+            values,
+            log_scale=False,
+            minimum=1.0,
+            maximum=0.0,
+        )
+
+
+def test_log_scale_rejects_nonpositive_minimum():
+    values = np.array([0.1, 1.0, 10.0])
+
+    with pytest.raises(
+        ValueError,
+        match="greater than zero",
+    ):
+        MapCanvas._make_norm(
+            values,
+            log_scale=True,
+            minimum=0.0,
+            maximum=10.0,
+        )

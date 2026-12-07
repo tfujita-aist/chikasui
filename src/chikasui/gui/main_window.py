@@ -53,6 +53,11 @@ class MainWindow(QMainWindow):
         self.settings = QSettings("Chikasui", "Chikasui")
         self.result = None
         self.current_array: np.ndarray | None = None
+        self._committed_minimum = 0.0
+        self._committed_maximum = 1.0
+        self._committed_tick_interval = 0.1
+        self._committed_log_scale = False
+        self._updating_color_controls = False
         self.process = QProcess(self)
         self.process.readyReadStandardOutput.connect(self._read_stdout)
         self.process.readyReadStandardError.connect(self._read_stderr)
@@ -60,6 +65,167 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._build_actions()
         self._restore_window_state()
+
+    @staticmethod
+    def _create_value_spinbox() -> QDoubleSpinBox:
+        spinbox = QDoubleSpinBox()
+        spinbox.setDecimals(8)
+        spinbox.setRange(-1.0e30, 1.0e30)
+        spinbox.setSingleStep(0.1)
+        spinbox.setKeyboardTracking(False)
+        return spinbox
+
+    def _set_spinbox_value(
+        self,
+        spinbox: QDoubleSpinBox,
+        value: float,
+    ) -> None:
+        """Set a spin-box value without triggering its signals."""
+        blocked = spinbox.blockSignals(True)
+        spinbox.setValue(value)
+        spinbox.blockSignals(blocked)
+
+    def _set_checkbox_value(
+        self,
+        checkbox: QCheckBox,
+        checked: bool,
+    ) -> None:
+        """Set a check-box value without triggering its signals."""
+        blocked = checkbox.blockSignals(True)
+        checkbox.setChecked(checked)
+        checkbox.blockSignals(blocked)
+
+    def _update_color_range_controls(self) -> None:
+        manual_range = not self.auto_range_check.isChecked()
+        logarithmic = self.log_check.isChecked()
+
+        self.minimum_spin.setEnabled(manual_range)
+        self.maximum_spin.setEnabled(manual_range)
+
+        # Linear tick intervals are not used in logarithmic mode.
+        self.tick_interval_spin.setEnabled(manual_range and not logarithmic)
+
+    def _commit_color_range(self) -> None:
+        """Validate and commit manually entered color limits."""
+        if self._updating_color_controls:
+            return
+
+        if self.auto_range_check.isChecked():
+            return
+
+        minimum = self.minimum_spin.value()
+        maximum = self.maximum_spin.value()
+
+        error_message: str | None = None
+
+        if maximum <= minimum:
+            error_message = "Maximum must be greater than Minimum."
+        elif self.log_check.isChecked() and minimum <= 0.0:
+            error_message = "Logarithmic scale requires Minimum to be greater than zero."
+
+        if error_message is not None:
+            self._restore_committed_color_range()
+            self.statusBar().showMessage(
+                error_message,
+                5000,
+            )
+            return
+
+        self._committed_minimum = minimum
+        self._committed_maximum = maximum
+
+        self.refresh_view()
+
+    def _restore_committed_color_range(self) -> None:
+        """Restore the last color limits applied successfully."""
+        self._updating_color_controls = True
+
+        try:
+            self._set_spinbox_value(
+                self.minimum_spin,
+                self._committed_minimum,
+            )
+            self._set_spinbox_value(
+                self.maximum_spin,
+                self._committed_maximum,
+            )
+        finally:
+            self._updating_color_controls = False
+
+    def _commit_tick_interval(self) -> None:
+        """Validate and commit the colorbar tick interval."""
+        if self._updating_color_controls:
+            return
+
+        if self.auto_range_check.isChecked():
+            return
+
+        if self.log_check.isChecked():
+            return
+
+        interval = self.tick_interval_spin.value()
+
+        if interval <= 0.0:
+            self._set_spinbox_value(
+                self.tick_interval_spin,
+                self._committed_tick_interval,
+            )
+            self.statusBar().showMessage(
+                "Tick interval must be greater than zero.",
+                5000,
+            )
+            return
+
+        self._committed_tick_interval = interval
+        self.refresh_view()
+
+    def _commit_log_scale(
+        self,
+        checked: bool,
+    ) -> None:
+        """Validate and commit a scale-mode change."""
+        if self._updating_color_controls:
+            return
+
+        if checked and not self.auto_range_check.isChecked() and self.minimum_spin.value() <= 0.0:
+            self._set_checkbox_value(
+                self.log_check,
+                self._committed_log_scale,
+            )
+            self._update_color_range_controls()
+
+            self.statusBar().showMessage(
+                "Logarithmic scale requires Minimum to be greater than zero.",
+                5000,
+            )
+            return
+
+        self._committed_log_scale = checked
+        self._update_color_range_controls()
+        self.refresh_view()
+
+    def _commit_auto_range(
+        self,
+        automatic: bool,
+    ) -> None:
+        """Apply automatic or manual color-range mode."""
+        if self._updating_color_controls:
+            return
+
+        self._update_color_range_controls()
+
+        if automatic:
+            self.refresh_view()
+            return
+
+        # Switching from automatic to manual starts from the
+        # exact limits currently displayed by the colorbar.
+        self._committed_minimum = self.minimum_spin.value()
+        self._committed_maximum = self.maximum_spin.value()
+        self._committed_tick_interval = self.tick_interval_spin.value()
+        self._committed_log_scale = self.log_check.isChecked()
+
+        self.refresh_view()
 
     def _build_ui(self):
         self.canvas = MapCanvas()
@@ -98,7 +264,24 @@ class MainWindow(QMainWindow):
         self.reverse_colormap_check.toggled.connect(self.refresh_view)
 
         self.log_check = QCheckBox("Logarithmic")
-        self.log_check.toggled.connect(self.refresh_view)
+        self.log_check.toggled.connect(self._commit_log_scale)
+
+        self.auto_range_check = QCheckBox("Automatic")
+        self.auto_range_check.setChecked(True)
+        self.auto_range_check.toggled.connect(self._commit_auto_range)
+
+        self.minimum_spin = self._create_value_spinbox()
+        self.minimum_spin.setValue(0.0)
+        self.minimum_spin.editingFinished.connect(self._commit_color_range)
+
+        self.maximum_spin = self._create_value_spinbox()
+        self.maximum_spin.setValue(1.0)
+        self.maximum_spin.editingFinished.connect(self._commit_color_range)
+
+        self.tick_interval_spin = self._create_value_spinbox()
+        self.tick_interval_spin.setMinimum(0.0)
+        self.tick_interval_spin.setValue(0.1)
+        self.tick_interval_spin.editingFinished.connect(self._commit_tick_interval)
 
         self.contour_check = QCheckBox("Show contours")
         self.contour_check.setChecked(True)
@@ -123,10 +306,16 @@ class MainWindow(QMainWindow):
         form.addRow("Colormap", self.colormap_combo)
         form.addRow("Reverse", self.reverse_colormap_check)
         form.addRow("Scale", self.log_check)
+        form.addRow("Auto range", self.auto_range_check)
+        form.addRow("Minimum", self.minimum_spin)
+        form.addRow("Maximum", self.maximum_spin)
+        form.addRow("Tick interval", self.tick_interval_spin)
         form.addRow("Contours", self.contour_check)
         form.addRow("No-data", self.mask_value_check)
         form.addRow("No-data value", self.mask_value_spin)
         form.addRow(self.export_button)
+
+        self._update_color_range_controls()
 
         self.properties_dock = QDockWidget("Properties", self)
         self.properties_dock.setObjectName("propertiesDock")
@@ -238,6 +427,42 @@ class MainWindow(QMainWindow):
         if self.mask_value_check.isChecked():
             no_data_value = self.mask_value_spin.value()
             view[np.isclose(view, no_data_value, rtol=0.0, atol=1.0e-6)] = np.nan
+
+        valid = view[np.isfinite(view)]
+
+        if valid.size and self.auto_range_check.isChecked():
+            if self.log_check.isChecked():
+                scale_values = valid[valid > 0.0]
+            else:
+                scale_values = valid
+
+            if scale_values.size == 0:
+                self.statusBar().showMessage(
+                    "No valid values are available for the selected scale.",
+                    5000,
+                )
+                return
+
+            automatic_minimum = float(scale_values.min())
+            automatic_maximum = float(scale_values.max())
+
+            self._updating_color_controls = True
+
+            try:
+                self._set_spinbox_value(
+                    self.minimum_spin,
+                    automatic_minimum,
+                )
+                self._set_spinbox_value(
+                    self.maximum_spin,
+                    automatic_maximum,
+                )
+            finally:
+                self._updating_color_controls = False
+
+            self._committed_minimum = automatic_minimum
+            self._committed_maximum = automatic_maximum
+
         self.current_array = view
         title = f"{self.result.metadata.label} | time={time:g} | layer={self.layer_spin.value()}"
 
@@ -246,13 +471,45 @@ class MainWindow(QMainWindow):
         if self.reverse_colormap_check.isChecked():
             colormap = f"{colormap}_r"
 
-        self.canvas.show_array(
-            view,
-            title=title,
-            log_scale=self.log_check.isChecked(),
-            contours=self.contour_check.isChecked(),
-            colormap=colormap,
-        )
+        automatic_range = self.auto_range_check.isChecked()
+
+        minimum = None
+        maximum = None
+        tick_interval = None
+
+        if not automatic_range:
+            minimum = self._committed_minimum
+            maximum = self._committed_maximum
+
+            if not self.log_check.isChecked():
+                tick_interval = self._committed_tick_interval
+
+        try:
+            self.canvas.show_array(
+                view,
+                title=title,
+                log_scale=self.log_check.isChecked(),
+                contours=self.contour_check.isChecked(),
+                colormap=colormap,
+                minimum=minimum,
+                maximum=maximum,
+                tick_interval=tick_interval,
+            )
+        except ValueError as exc:
+            self._restore_committed_color_range()
+            self._set_checkbox_value(
+                self.log_check,
+                self._committed_log_scale,
+            )
+            self._update_color_range_controls()
+
+            self.statusBar().showMessage(
+                str(exc),
+                5000,
+            )
+            return
+
+        self._committed_log_scale = self.log_check.isChecked()
 
     def _show_particle_summary(self):
         data = self.result.data
