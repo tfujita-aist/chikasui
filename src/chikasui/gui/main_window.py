@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from chikasui.gui.map_canvas import MapCanvas
+from chikasui.gui.scientific_spinbox import ScientificDoubleSpinBox
 from chikasui.readers.detect import open_result
 from chikasui.readers.modpath import ParticleResult
 
@@ -68,7 +69,7 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _create_value_spinbox() -> QDoubleSpinBox:
-        spinbox = QDoubleSpinBox()
+        spinbox = ScientificDoubleSpinBox()
         spinbox.setDecimals(8)
         spinbox.setRange(-1.0e30, 1.0e30)
         spinbox.setSingleStep(0.1)
@@ -303,7 +304,7 @@ class MainWindow(QMainWindow):
         self.mask_value_check.setChecked(True)
         self.mask_value_check.toggled.connect(self.refresh_view)
 
-        self.mask_value_spin = QDoubleSpinBox()
+        self.mask_value_spin = ScientificDoubleSpinBox()
         self.mask_value_spin.setDecimals(6)
         self.mask_value_spin.setRange(-1.0e30, 1.0e30)
         self.mask_value_spin.setValue(-999.0)
