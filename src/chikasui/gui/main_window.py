@@ -28,6 +28,22 @@ from chikasui.gui.map_canvas import MapCanvas
 from chikasui.readers.detect import open_result
 from chikasui.readers.modpath import ParticleResult
 
+COLORMAP_NAMES = (
+    "viridis",
+    "plasma",
+    "inferno",
+    "magma",
+    "cividis",
+    "turbo",
+    "terrain",
+    "rainbow",
+    "jet",
+    "Blues",
+    "YlGnBu",
+    "Spectral",
+    "coolwarm",
+)
+
 
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -73,6 +89,14 @@ class MainWindow(QMainWindow):
         self.layer_spin.setMinimum(1)
         self.layer_spin.valueChanged.connect(self.refresh_view)
 
+        self.colormap_combo = QComboBox()
+        self.colormap_combo.addItems(COLORMAP_NAMES)
+        self.colormap_combo.setCurrentText("viridis")
+        self.colormap_combo.currentTextChanged.connect(self.refresh_view)
+
+        self.reverse_colormap_check = QCheckBox("Reverse")
+        self.reverse_colormap_check.toggled.connect(self.refresh_view)
+
         self.log_check = QCheckBox("Logarithmic")
         self.log_check.toggled.connect(self.refresh_view)
 
@@ -96,6 +120,8 @@ class MainWindow(QMainWindow):
         form.addRow("File", self.file_label)
         form.addRow("Time", self.time_combo)
         form.addRow("Layer", self.layer_spin)
+        form.addRow("Colormap", self.colormap_combo)
+        form.addRow("Reverse", self.reverse_colormap_check)
         form.addRow("Scale", self.log_check)
         form.addRow("Contours", self.contour_check)
         form.addRow("No-data", self.mask_value_check)
@@ -214,8 +240,18 @@ class MainWindow(QMainWindow):
             view[np.isclose(view, no_data_value, rtol=0.0, atol=1.0e-6)] = np.nan
         self.current_array = view
         title = f"{self.result.metadata.label} | time={time:g} | layer={self.layer_spin.value()}"
+
+        colormap = self.colormap_combo.currentText()
+
+        if self.reverse_colormap_check.isChecked():
+            colormap = f"{colormap}_r"
+
         self.canvas.show_array(
-            view, title, self.log_check.isChecked(), self.contour_check.isChecked()
+            view,
+            title=title,
+            log_scale=self.log_check.isChecked(),
+            contours=self.contour_check.isChecked(),
+            colormap=colormap,
         )
 
     def _show_particle_summary(self):

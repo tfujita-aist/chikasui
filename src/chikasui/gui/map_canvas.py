@@ -46,6 +46,7 @@ class MapCanvas(FigureCanvasQTAgg):
         title: str,
         log_scale: bool = False,
         contours: bool = True,
+        colormap: str = "viridis",
     ) -> None:
         self._remove_colorbar()
 
@@ -68,7 +69,7 @@ class MapCanvas(FigureCanvasQTAgg):
         image = self.axes.imshow(
             arr,
             origin="upper",
-            cmap="viridis",
+            cmap=colormap,
             norm=norm,
             aspect="equal",
             interpolation="nearest",
