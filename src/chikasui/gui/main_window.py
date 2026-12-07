@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDockWidget,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QLabel,
@@ -79,6 +80,16 @@ class MainWindow(QMainWindow):
         self.contour_check.setChecked(True)
         self.contour_check.toggled.connect(self.refresh_view)
 
+        self.mask_value_check = QCheckBox("Mask specified value")
+        self.mask_value_check.setChecked(True)
+        self.mask_value_check.toggled.connect(self.refresh_view)
+
+        self.mask_value_spin = QDoubleSpinBox()
+        self.mask_value_spin.setDecimals(6)
+        self.mask_value_spin.setRange(-1.0e30, 1.0e30)
+        self.mask_value_spin.setValue(-999.0)
+        self.mask_value_spin.valueChanged.connect(self.refresh_view)
+
         self.export_button = QPushButton("Export current layer to CSV")
         self.export_button.clicked.connect(self.export_csv)
 
@@ -87,6 +98,8 @@ class MainWindow(QMainWindow):
         form.addRow("Layer", self.layer_spin)
         form.addRow("Scale", self.log_check)
         form.addRow("Contours", self.contour_check)
+        form.addRow("No-data", self.mask_value_check)
+        form.addRow("No-data value", self.mask_value_spin)
         form.addRow(self.export_button)
 
         self.properties_dock = QDockWidget("Properties", self)
@@ -186,7 +199,18 @@ class MainWindow(QMainWindow):
         else:
             QMessageBox.warning(self, "Unsupported shape", f"Array shape {array.shape} is not supported")
             return
-        view = np.where(np.abs(view) > 1e29, np.nan, view)
+        # Work on a floating-point copy so that masking does not modify
+        # the array held by the result reader.
+        view = np.asarray(view, dtype=float).copy()
+
+        # Mask conventional very-large sentinel values.
+        view[~np.isfinite(view)] = np.nan
+        view[np.abs(view) > 1.0e29] = np.nan
+
+        # Pilot fallback for result files opened without BTN/ICBUND.
+        if self.mask_value_check.isChecked():
+            no_data_value = self.mask_value_spin.value()
+            view[np.isclose(view, no_data_value, rtol=0.0, atol=1.0e-6)] = np.nan
         self.current_array = view
         title = f"{self.result.metadata.label} | time={time:g} | layer={self.layer_spin.value()}"
         self.canvas.show_array(view, title, self.log_check.isChecked(), self.contour_check.isChecked())
