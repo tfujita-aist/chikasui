@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-from matplotlib.figure import Figure
 from matplotlib.colors import LogNorm, Normalize
+from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 
@@ -49,9 +49,7 @@ class MapCanvas(FigureCanvasQTAgg):
         self.axes.clear()
         self.axes.set_anchor("W")
 
-        arr = np.ma.masked_invalid(
-            np.asarray(values, dtype=float)
-        )
+        arr = np.ma.masked_invalid(np.asarray(values, dtype=float))
 
         valid = arr.compressed()
 
@@ -135,7 +133,6 @@ class MapCanvas(FigureCanvasQTAgg):
             vmax=float(valid.max()),
         )
 
-
     @staticmethod
     def _make_contour_levels(
         valid: np.ndarray,
@@ -168,6 +165,4 @@ class MapCanvas(FigureCanvasQTAgg):
         locator = MaxNLocator(nbins=10)
         levels = locator.tick_values(vmin, vmax)
 
-        return levels[
-            (levels >= vmin) & (levels <= vmax)
-        ]
+        return levels[(levels >= vmin) & (levels <= vmax)]

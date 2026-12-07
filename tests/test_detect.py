@@ -1,6 +1,6 @@
 from pathlib import Path
 
-import chikasui.readers.detect as detect
+from chikasui.readers import detect
 
 
 def test_detects_ucn(monkeypatch):

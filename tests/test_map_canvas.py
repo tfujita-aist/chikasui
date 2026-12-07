@@ -17,9 +17,7 @@ def test_linear_contour_levels_cover_valid_range():
 
 
 def test_log_contour_levels_are_positive():
-    values = np.array(
-        [0.0, 0.1, 1.0, 10.0, 100.0]
-    )
+    values = np.array([0.0, 0.1, 1.0, 10.0, 100.0])
 
     levels = MapCanvas._make_contour_levels(
         values,

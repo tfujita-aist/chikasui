@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+
 from chikasui.core.models import ResultMetadata
 
 
@@ -43,7 +44,9 @@ def _try_precisions(factory, path: Path, **kwargs):
         try:
             obj = factory(str(path), precision=precision, **kwargs)
             return obj, precision
-        except Exception as exc:  # format probing requires broad capture
+        # FloPy readers can raise different exception types for an
+        # incompatible format or precision. Continue probing all candidates.
+        except Exception as exc:  # noqa: BLE001
             errors.append(f"{precision}: {exc}")
     raise ValueError("; ".join(errors))
 
@@ -64,12 +67,17 @@ def open_head(path: str | Path) -> FlopyArrayResult:
     try:
         obj, precision = _try_precisions(HeadFile, file_path)
         return FlopyArrayResult(file_path, obj, "MODFLOW head", precision)
-    except Exception as binary_error:
+    # Failure of binary probing is expected when the file is a
+    # labelled formatted head file, so continue with formatted readers.
+    except ValueError as binary_error:
         errors = [f"binary: {binary_error}"]
         for precision in ("single", "double"):
             try:
                 obj = FormattedHeadFile(str(file_path), precision=precision)
                 return FlopyArrayResult(file_path, obj, "MODFLOW formatted head", precision)
-            except Exception as exc:
+            # Continue probing the remaining formatted-file precision.
+            except Exception as exc:  # noqa: BLE001
                 errors.append(f"formatted {precision}: {exc}")
-        raise ValueError("Could not identify MODFLOW head format. " + "; ".join(errors))
+        raise ValueError(
+            "Could not identify MODFLOW head format. " + "; ".join(errors)
+        ) from binary_error

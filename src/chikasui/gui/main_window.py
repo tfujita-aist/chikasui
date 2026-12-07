@@ -104,9 +104,7 @@ class MainWindow(QMainWindow):
 
         self.properties_dock = QDockWidget("Properties", self)
         self.properties_dock.setObjectName("propertiesDock")
-        self.properties_dock.setAllowedAreas(
-            Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea
-        )
+        self.properties_dock.setAllowedAreas(Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea)
         self.properties_dock.setWidget(properties_panel)
         self.properties_dock.setMinimumWidth(220)
 
@@ -139,7 +137,6 @@ class MainWindow(QMainWindow):
 
         if state is not None:
             self.restoreState(state)
-
 
     def closeEvent(self, event):
         self.settings.setValue(
@@ -181,7 +178,9 @@ class MainWindow(QMainWindow):
                 f"{self.result.metadata.kind}; shape={shape}; precision={self.result.metadata.precision}"
             )
             self.refresh_view()
-        except Exception as exc:
+        # The GUI boundary must convert unexpected reader failures into
+        # a user-visible error instead of terminating the application.
+        except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Cannot open result", str(exc))
 
     def refresh_view(self):
@@ -197,7 +196,9 @@ class MainWindow(QMainWindow):
         elif array.ndim == 2:
             view = array
         else:
-            QMessageBox.warning(self, "Unsupported shape", f"Array shape {array.shape} is not supported")
+            QMessageBox.warning(
+                self, "Unsupported shape", f"Array shape {array.shape} is not supported"
+            )
             return
         # Work on a floating-point copy so that masking does not modify
         # the array held by the result reader.
@@ -213,7 +214,9 @@ class MainWindow(QMainWindow):
             view[np.isclose(view, no_data_value, rtol=0.0, atol=1.0e-6)] = np.nan
         self.current_array = view
         title = f"{self.result.metadata.label} | time={time:g} | layer={self.layer_spin.value()}"
-        self.canvas.show_array(view, title, self.log_check.isChecked(), self.contour_check.isChecked())
+        self.canvas.show_array(
+            view, title, self.log_check.isChecked(), self.contour_check.isChecked()
+        )
 
     def _show_particle_summary(self):
         data = self.result.data
@@ -250,10 +253,14 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Run failed", self.process.errorString())
 
     def _read_stdout(self):
-        self.log.appendPlainText(bytes(self.process.readAllStandardOutput()).decode(errors="replace"))
+        self.log.appendPlainText(
+            bytes(self.process.readAllStandardOutput()).decode(errors="replace")
+        )
 
     def _read_stderr(self):
-        self.log.appendPlainText(bytes(self.process.readAllStandardError()).decode(errors="replace"))
+        self.log.appendPlainText(
+            bytes(self.process.readAllStandardError()).decode(errors="replace")
+        )
 
     def _run_finished(self, exit_code, exit_status):
         self.log.appendPlainText(f"\nProcess finished: code={exit_code}, status={exit_status}")

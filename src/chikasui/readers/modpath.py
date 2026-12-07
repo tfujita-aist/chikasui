@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
+
 @dataclass
 class ParticleResult:
     path: Path
