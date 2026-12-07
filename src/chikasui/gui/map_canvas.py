@@ -99,6 +99,8 @@ class MapCanvas(FigureCanvasQTAgg):
             levels = self._make_contour_levels(
                 valid,
                 log_scale,
+                minimum=minimum,
+                maximum=maximum,
             )
 
             if levels.size >= 2:
@@ -185,18 +187,38 @@ class MapCanvas(FigureCanvasQTAgg):
     def _make_contour_levels(
         valid: np.ndarray,
         log_scale: bool,
+        minimum: float | None = None,
+        maximum: float | None = None,
     ) -> np.ndarray:
+        if valid.size == 0:
+            return np.array([], dtype=float)
+
+        data_minimum = float(valid.min())
+        data_maximum = float(valid.max())
+
+        vmin = data_minimum if minimum is None else float(minimum)
+        vmax = data_maximum if maximum is None else float(maximum)
+
         if log_scale:
             positive = valid[valid > 0.0]
 
-            if positive.size < 2:
-                return np.array([])
+            if positive.size == 0:
+                return np.array([], dtype=float)
 
-            vmin = float(positive.min())
-            vmax = float(positive.max())
+            if minimum is None:
+                vmin = float(positive.min())
 
-            if np.isclose(vmin, vmax):
-                return np.array([])
+            if maximum is None:
+                vmax = float(positive.max())
+
+            if vmin <= 0.0 or vmax <= vmin:
+                return np.array([], dtype=float)
+
+            if np.isclose(
+                np.log10(vmin),
+                np.log10(vmax),
+            ):
+                return np.array([], dtype=float)
 
             return np.geomspace(
                 vmin,
@@ -204,11 +226,8 @@ class MapCanvas(FigureCanvasQTAgg):
                 num=10,
             )
 
-        vmin = float(valid.min())
-        vmax = float(valid.max())
-
-        if np.isclose(vmin, vmax):
-            return np.array([])
+        if vmax <= vmin or np.isclose(vmin, vmax):
+            return np.array([], dtype=float)
 
         locator = MaxNLocator(nbins=10)
         levels = locator.tick_values(vmin, vmax)

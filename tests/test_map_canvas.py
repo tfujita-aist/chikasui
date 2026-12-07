@@ -29,6 +29,44 @@ def test_log_contour_levels_are_positive():
     assert np.all(levels > 0.0)
 
 
+def test_linear_contour_levels_respect_manual_range():
+    values = np.linspace(
+        0.0,
+        10.0,
+        num=101,
+    )
+
+    levels = MapCanvas._make_contour_levels(
+        values,
+        log_scale=False,
+        minimum=2.0,
+        maximum=5.0,
+    )
+
+    assert levels.size >= 2
+    assert levels.min() >= 2.0
+    assert levels.max() <= 5.0
+
+
+def test_log_contour_levels_respect_manual_range():
+    values = np.geomspace(
+        1.0e-12,
+        1.0,
+        num=100,
+    )
+
+    levels = MapCanvas._make_contour_levels(
+        values,
+        log_scale=True,
+        minimum=1.0e-8,
+        maximum=1.0e-2,
+    )
+
+    assert levels.size == 10
+    assert levels[0] == pytest.approx(1.0e-8)
+    assert levels[-1] == pytest.approx(1.0e-2)
+
+
 def test_constant_values_have_no_contours():
     values = np.array([5.0, 5.0, 5.0])
 
