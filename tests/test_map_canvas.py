@@ -146,3 +146,43 @@ def test_log_scale_rejects_nonpositive_minimum():
             minimum=0.0,
             maximum=10.0,
         )
+
+
+def test_fill_opacity_outside_range_is_rejected(qtbot):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    values = np.arange(
+        100,
+        dtype=float,
+    ).reshape(10, 10)
+
+    with pytest.raises(
+        ValueError,
+        match="Fill opacity",
+    ):
+        canvas.show_array(
+            values,
+            title="Invalid fill opacity",
+            fill_opacity=1.1,
+        )
+
+
+def test_contour_opacity_outside_range_is_rejected(qtbot):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    values = np.arange(
+        100,
+        dtype=float,
+    ).reshape(10, 10)
+
+    with pytest.raises(
+        ValueError,
+        match="Contour opacity",
+    ):
+        canvas.show_array(
+            values,
+            title="Invalid contour opacity",
+            contour_opacity=-0.1,
+        )

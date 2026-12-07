@@ -287,6 +287,18 @@ class MainWindow(QMainWindow):
         self.contour_check.setChecked(True)
         self.contour_check.toggled.connect(self.refresh_view)
 
+        self.fill_opacity_spin = QSpinBox()
+        self.fill_opacity_spin.setRange(0, 100)
+        self.fill_opacity_spin.setSuffix(" %")
+        self.fill_opacity_spin.setValue(100)
+        self.fill_opacity_spin.valueChanged.connect(self.refresh_view)
+
+        self.contour_opacity_spin = QSpinBox()
+        self.contour_opacity_spin.setRange(0, 100)
+        self.contour_opacity_spin.setSuffix(" %")
+        self.contour_opacity_spin.setValue(75)
+        self.contour_opacity_spin.valueChanged.connect(self.refresh_view)
+
         self.mask_value_check = QCheckBox("Mask specified value")
         self.mask_value_check.setChecked(True)
         self.mask_value_check.toggled.connect(self.refresh_view)
@@ -310,7 +322,9 @@ class MainWindow(QMainWindow):
         form.addRow("Minimum", self.minimum_spin)
         form.addRow("Maximum", self.maximum_spin)
         form.addRow("Tick interval", self.tick_interval_spin)
+        form.addRow("Fill opacity", self.fill_opacity_spin)
         form.addRow("Contours", self.contour_check)
+        form.addRow("Contour opacity", self.contour_opacity_spin)
         form.addRow("No-data", self.mask_value_check)
         form.addRow("No-data value", self.mask_value_spin)
         form.addRow(self.export_button)
@@ -494,6 +508,8 @@ class MainWindow(QMainWindow):
                 minimum=minimum,
                 maximum=maximum,
                 tick_interval=tick_interval,
+                fill_opacity=(self.fill_opacity_spin.value() / 100.0),
+                contour_opacity=(self.contour_opacity_spin.value() / 100.0),
             )
         except ValueError as exc:
             self._restore_committed_color_range()

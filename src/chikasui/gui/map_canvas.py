@@ -50,8 +50,16 @@ class MapCanvas(FigureCanvasQTAgg):
         minimum: float | None = None,
         maximum: float | None = None,
         tick_interval: float | None = None,
+        fill_opacity: float = 1.0,
+        contour_opacity: float = 0.75,
     ) -> None:
         self._remove_colorbar()
+
+        if not 0.0 <= fill_opacity <= 1.0:
+            raise ValueError("Fill opacity must be between 0 and 1.")
+
+        if not 0.0 <= contour_opacity <= 1.0:
+            raise ValueError("Contour opacity must be between 0 and 1.")
 
         self.axes.clear()
         self.axes.set_anchor("W")
@@ -79,8 +87,10 @@ class MapCanvas(FigureCanvasQTAgg):
             origin="upper",
             cmap=colormap,
             norm=norm,
+            alpha=fill_opacity,
             aspect="equal",
             interpolation="nearest",
+            zorder=2,
         )
 
         self.axes.set_anchor("W")
@@ -98,7 +108,8 @@ class MapCanvas(FigureCanvasQTAgg):
                         levels=levels,
                         colors="white",
                         linewidths=0.6,
-                        alpha=0.75,
+                        alpha=contour_opacity,
+                        zorder=3,
                     )
                 except ValueError:
                     # A constant or nearly constant field cannot
