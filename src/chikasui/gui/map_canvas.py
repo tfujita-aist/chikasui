@@ -31,6 +31,15 @@ class MapCanvas(FigureCanvasQTAgg):
             top=0.94,
         )
 
+    def _remove_colorbar(self) -> None:
+        """Remove the current colorbar and its associated axes."""
+        if self._colorbar is not None:
+            # Matplotlib removes the colorbar axes as part of this call.
+            self._colorbar.remove()
+
+        self._colorbar = None
+        self._colorbar_axes = None
+
     def show_array(
         self,
         values: np.ndarray,
@@ -38,13 +47,7 @@ class MapCanvas(FigureCanvasQTAgg):
         log_scale: bool = False,
         contours: bool = True,
     ) -> None:
-        if self._colorbar is not None:
-            self._colorbar.remove()
-            self._colorbar = None
-
-        if self._colorbar_axes is not None:
-            self._colorbar_axes.remove()
-            self._colorbar_axes = None
+        self._remove_colorbar()
 
         self.axes.clear()
         self.axes.set_anchor("W")
