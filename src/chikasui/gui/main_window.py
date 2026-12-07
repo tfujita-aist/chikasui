@@ -27,7 +27,10 @@ from PySide6.QtWidgets import (
 from chikasui.gui.map_canvas import MapCanvas
 from chikasui.gui.scientific_spinbox import ScientificDoubleSpinBox
 from chikasui.readers.detect import open_result
-from chikasui.readers.modpath import ParticleResult
+from chikasui.readers.modpath import (
+    EndpointResult,
+    PathlineResult,
+)
 from chikasui.visualization.settings import (
     ColorScaleSettings,
 )
@@ -395,7 +398,10 @@ class MainWindow(QMainWindow):
                 self.result.close()
             self.result = open_result(path)
             self.file_label.setText(Path(path).name)
-            if isinstance(self.result, ParticleResult):
+            if isinstance(
+                self.result,
+                (PathlineResult, EndpointResult),
+            ):
                 self._show_particle_summary()
                 return
             self.time_combo.clear()
@@ -413,8 +419,11 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Cannot open result", str(exc))
 
-    def refresh_view(self):
-        if self.result is None or isinstance(self.result, ParticleResult):
+    def refresh_view(self) -> None:
+        if self.result is None or isinstance(
+            self.result,
+            (PathlineResult, EndpointResult),
+        ):
             return
         if self.time_combo.count() == 0:
             return
@@ -540,15 +549,27 @@ class MainWindow(QMainWindow):
 
         self._color_scale.logarithmic = self.log_check.isChecked()
 
-    def _show_particle_summary(self):
-        data = self.result.data
+    def _show_particle_summary(self) -> None:
+        result = self.result
+
+        if isinstance(result, PathlineResult):
+            count_label = "Particle groups"
+            count = len(result.particles)
+        elif isinstance(result, EndpointResult):
+            count_label = "Endpoints"
+            count = len(result.endpoints)
+        else:
+            return
+
         self.tabs.setCurrentWidget(self.log)
         self.log.setPlainText(
-            f"{self.result.kind}\nFile: {self.result.path}\n"
-            f"Records/particle groups: {len(data)}\n"
-            "Pilot release: particle map overlay is scheduled for the next milestone."
+            f"{result.kind}\n"
+            f"File: {result.path}\n"
+            f"{count_label}: {count}\n"
+            "Pilot release: particle map overlay is "
+            "scheduled for the next milestone."
         )
-        self.statusBar().showMessage(self.result.kind)
+        self.statusBar().showMessage(result.kind)
 
     def export_csv(self):
         if self.current_array is None:
