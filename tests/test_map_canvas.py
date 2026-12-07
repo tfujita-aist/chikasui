@@ -156,6 +156,86 @@ def test_manual_linear_color_range():
     assert norm.vmax == pytest.approx(0.8)
 
 
+def test_constant_linear_array_can_be_normalized():
+    values = np.array(
+        [5.0, 5.0, 5.0],
+        dtype=float,
+    )
+
+    norm = MapCanvas._make_norm(
+        values,
+        log_scale=False,
+    )
+
+    assert norm.vmin < 5.0
+    assert norm.vmax > 5.0
+
+
+def test_zero_array_can_be_normalized_linearly():
+    values = np.zeros(
+        10,
+        dtype=float,
+    )
+
+    norm = MapCanvas._make_norm(
+        values,
+        log_scale=False,
+    )
+
+    assert norm.vmin < 0.0
+    assert norm.vmax > 0.0
+
+
+def test_constant_positive_array_can_be_normalized_logarithmically():
+    values = np.full(
+        10,
+        1.0e-20,
+        dtype=float,
+    )
+
+    norm = MapCanvas._make_norm(
+        values,
+        log_scale=True,
+    )
+
+    assert norm.vmin == pytest.approx(1.0e-21)
+    assert norm.vmax == pytest.approx(1.0e-19)
+
+
+def test_zero_array_cannot_use_logarithmic_scale():
+    values = np.zeros(
+        10,
+        dtype=float,
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="requires positive values",
+    ):
+        MapCanvas._make_norm(
+            values,
+            log_scale=True,
+        )
+
+
+def test_equal_manual_limits_are_rejected():
+    values = np.array(
+        [5.0, 5.0, 5.0],
+        dtype=float,
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="maximum must be greater",
+    ):
+        MapCanvas._make_norm(
+            values,
+            log_scale=False,
+            minimum=5.0,
+            maximum=5.0,
+        )
+
+
 def test_invalid_manual_color_range():
     values = np.array([0.0, 0.5, 1.0])
 

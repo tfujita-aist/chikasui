@@ -461,6 +461,18 @@ class MainWindow(QMainWindow):
             automatic_minimum = float(scale_values.min())
             automatic_maximum = float(scale_values.max())
 
+            if automatic_minimum == automatic_maximum:
+                if self.log_check.isChecked():
+                    automatic_minimum /= 10.0
+                    automatic_maximum *= 10.0
+                else:
+                    padding = max(
+                        abs(automatic_minimum) * 0.01,
+                        1.0e-12,
+                    )
+                    automatic_minimum -= padding
+                    automatic_maximum += padding
+
             self._updating_color_controls = True
 
             try:

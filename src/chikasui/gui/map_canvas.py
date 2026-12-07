@@ -150,14 +150,16 @@ class MapCanvas(FigureCanvasQTAgg):
         minimum: float | None = None,
         maximum: float | None = None,
     ):
+        if valid.size == 0:
+            raise ValueError("Color scale requires at least one valid value.")
+
         data_minimum = float(valid.min())
         data_maximum = float(valid.max())
 
+        manual_range = minimum is not None or maximum is not None
+
         vmin = data_minimum if minimum is None else float(minimum)
         vmax = data_maximum if maximum is None else float(maximum)
-
-        if vmax <= vmin:
-            raise ValueError("Color scale maximum must be greater than minimum.")
 
         if log_scale:
             positive = valid[valid > 0.0]
@@ -168,14 +170,41 @@ class MapCanvas(FigureCanvasQTAgg):
             if minimum is None:
                 vmin = float(positive.min())
 
+            if maximum is None:
+                vmax = float(positive.max())
+
             if vmin <= 0.0:
                 raise ValueError("Logarithmic scale minimum must be greater than zero.")
+
+            if vmax < vmin:
+                raise ValueError("Color scale maximum must be greater than minimum.")
+
+            if vmax == vmin:
+                if manual_range:
+                    raise ValueError("Color scale maximum must be greater than minimum.")
+
+                vmin /= 10.0
+                vmax *= 10.0
 
             return LogNorm(
                 vmin=vmin,
                 vmax=vmax,
                 clip=False,
             )
+
+        if vmax < vmin:
+            raise ValueError("Color scale maximum must be greater than minimum.")
+
+        if vmax == vmin:
+            if manual_range:
+                raise ValueError("Color scale maximum must be greater than minimum.")
+
+            padding = max(
+                abs(vmin) * 0.01,
+                1.0e-12,
+            )
+            vmin -= padding
+            vmax += padding
 
         return Normalize(
             vmin=vmin,
