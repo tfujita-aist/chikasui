@@ -378,18 +378,18 @@ class MainWindow(QMainWindow):
         self.setStatusBar(QStatusBar())
 
     def _build_actions(self) -> None:
-        toolbar = QToolBar("Main", self)
-        toolbar.setObjectName("mainToolBar")
-        self.addToolBar(toolbar)
+        self.main_toolbar = QToolBar("Main", self)
+        self.main_toolbar.setObjectName("mainToolBar")
+        self.addToolBar(self.main_toolbar)
         open_action = QAction("Open result", self)
         open_action.triggered.connect(self.open_file)
-        toolbar.addAction(open_action)
+        self.main_toolbar.addAction(open_action)
         self.run_action = QAction(
             "Run external model",
             self,
         )
         self.run_action.triggered.connect(self.run_external)
-        toolbar.addAction(self.run_action)
+        self.main_toolbar.addAction(self.run_action)
 
         self.stop_action = QAction(
             "Stop",
@@ -397,7 +397,20 @@ class MainWindow(QMainWindow):
         )
         self.stop_action.setEnabled(False)
         self.stop_action.triggered.connect(self.stop_external)
-        toolbar.addAction(self.stop_action)
+        self.main_toolbar.addAction(self.stop_action)
+
+        self.view_menu = self.menuBar().addMenu("&View")
+        self.properties_view_action = self.properties_dock.toggleViewAction()
+        self.properties_view_action.setText("Properties")
+        self.view_menu.addAction(self.properties_view_action)
+
+        self.view_menu.addSeparator()
+        reset_layout_action = QAction(
+            "Reset Window Layout",
+            self,
+        )
+        reset_layout_action.triggered.connect(self.reset_window_layout)
+        self.view_menu.addAction(reset_layout_action)
 
     def _restore_window_state(self):
         geometry = self.settings.value("windowGeometry")
@@ -411,6 +424,26 @@ class MainWindow(QMainWindow):
                 state,
                 WINDOW_STATE_VERSION,
             )
+
+    def reset_window_layout(self) -> None:
+        """Restore the default dock and toolbar layout."""
+        self.addDockWidget(
+            Qt.RightDockWidgetArea,
+            self.properties_dock,
+        )
+        self.properties_dock.setFloating(False)
+        self.properties_dock.show()
+
+        self.addToolBar(
+            Qt.TopToolBarArea,
+            self.main_toolbar,
+        )
+        self.main_toolbar.show()
+
+        self.statusBar().showMessage(
+            "Window layout reset.",
+            3000,
+        )
 
     def closeEvent(self, event):
         self.settings.setValue(
