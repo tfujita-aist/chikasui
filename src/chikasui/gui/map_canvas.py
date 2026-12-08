@@ -11,6 +11,8 @@ from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator, MultipleLocator
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 
+from chikasui.core.models import GridDefinition
+
 
 class MapCanvas(FigureCanvasQTAgg):
     def __init__(self):
@@ -56,6 +58,7 @@ class MapCanvas(FigureCanvasQTAgg):
         tick_interval: float | None = None,
         fill_opacity: float = 1.0,
         contour_opacity: float = 0.75,
+        grid: GridDefinition | None = None,
     ) -> None:
         self._remove_colorbar()
 
@@ -68,14 +71,45 @@ class MapCanvas(FigureCanvasQTAgg):
         self.axes.clear()
         self.axes.set_anchor("W")
 
-        arr = np.ma.masked_invalid(np.asarray(values, dtype=float))
+        raw_values = np.asarray(
+            values,
+            dtype=float,
+        )
+
+        if raw_values.ndim != 2:
+            raise ValueError("MapCanvas requires a two-dimensional array.")
+
+        if grid is not None:
+            grid.validate_array_shape(raw_values)
+
+        arr = np.ma.masked_invalid(raw_values)
 
         valid = arr.compressed()
 
         if valid.size == 0:
             self.axes.set_title(f"{title} — no valid data")
-            self.axes.set_xlabel("Column")
-            self.axes.set_ylabel("Row")
+
+            if grid is None:
+                self.axes.set_xlabel("Column")
+                self.axes.set_ylabel("Row")
+            else:
+                self.axes.set_xlabel("X")
+                self.axes.set_ylabel("Y")
+
+                xmin, xmax, ymin, ymax = grid.extent
+                self.axes.set_xlim(
+                    xmin,
+                    xmax,
+                )
+                self.axes.set_ylim(
+                    ymin,
+                    ymax,
+                )
+                self.axes.set_aspect(
+                    "equal",
+                    adjustable="box",
+                )
+
             self.draw_idle()
             return
 
@@ -86,16 +120,44 @@ class MapCanvas(FigureCanvasQTAgg):
             maximum=maximum,
         )
 
-        image = self.axes.imshow(
-            arr,
-            origin="upper",
-            cmap=colormap,
-            norm=norm,
-            alpha=fill_opacity,
-            aspect="equal",
-            interpolation="nearest",
-            zorder=2,
-        )
+        if grid is None:
+            image = self.axes.imshow(
+                arr,
+                origin="upper",
+                cmap=colormap,
+                norm=norm,
+                alpha=fill_opacity,
+                aspect="equal",
+                interpolation="nearest",
+                zorder=2,
+            )
+        else:
+            edge_x, edge_y = grid.edge_coordinates
+
+            image = self.axes.pcolormesh(
+                edge_x,
+                edge_y,
+                arr,
+                cmap=colormap,
+                norm=norm,
+                alpha=fill_opacity,
+                shading="flat",
+                zorder=2,
+            )
+
+            xmin, xmax, ymin, ymax = grid.extent
+            self.axes.set_xlim(
+                xmin,
+                xmax,
+            )
+            self.axes.set_ylim(
+                ymin,
+                ymax,
+            )
+            self.axes.set_aspect(
+                "equal",
+                adjustable="box",
+            )
 
         self.axes.set_anchor("W")
 
@@ -109,22 +171,41 @@ class MapCanvas(FigureCanvasQTAgg):
 
             if levels.size >= 2:
                 try:
-                    self.axes.contour(
-                        arr,
-                        levels=levels,
-                        colors="white",
-                        linewidths=0.6,
-                        alpha=contour_opacity,
-                        zorder=3,
-                    )
+                    if grid is None:
+                        self.axes.contour(
+                            arr,
+                            levels=levels,
+                            colors="white",
+                            linewidths=0.6,
+                            alpha=contour_opacity,
+                            zorder=3,
+                        )
+                    else:
+                        center_x, center_y = grid.center_coordinates
+
+                        self.axes.contour(
+                            center_x,
+                            center_y,
+                            arr,
+                            levels=levels,
+                            colors="white",
+                            linewidths=0.6,
+                            alpha=contour_opacity,
+                            zorder=3,
+                        )
                 except ValueError:
                     # A constant or nearly constant field cannot
                     # always produce usable contour levels.
                     pass
 
         self.axes.set_title(title)
-        self.axes.set_xlabel("Column")
-        self.axes.set_ylabel("Row")
+
+        if grid is None:
+            self.axes.set_xlabel("Column")
+            self.axes.set_ylabel("Row")
+        else:
+            self.axes.set_xlabel("X")
+            self.axes.set_ylabel("Y")
 
         divider = make_axes_locatable(self.axes)
 

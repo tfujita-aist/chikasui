@@ -179,6 +179,86 @@ class GridDefinition:
 
         return (edges[:-1] + edges[1:]) / 2.0
 
+    @property
+    def edge_coordinates(
+        self,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Return world-coordinate cell-edge arrays.
+
+        Both arrays have shape
+        (nrow + 1, ncol + 1).
+        """
+        local_x, local_y = np.meshgrid(
+            self.x_edges_local,
+            self.y_edges_local,
+        )
+
+        world_x, world_y = self.local_to_world(
+            local_x,
+            local_y,
+        )
+
+        return (
+            np.asarray(
+                world_x,
+                dtype=float,
+            ),
+            np.asarray(
+                world_y,
+                dtype=float,
+            ),
+        )
+
+    @property
+    def center_coordinates(
+        self,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Return world-coordinate cell-center arrays.
+
+        Both arrays have shape (nrow, ncol).
+        """
+        local_x, local_y = np.meshgrid(
+            self.x_centers_local,
+            self.y_centers_local,
+        )
+
+        world_x, world_y = self.local_to_world(
+            local_x,
+            local_y,
+        )
+
+        return (
+            np.asarray(
+                world_x,
+                dtype=float,
+            ),
+            np.asarray(
+                world_y,
+                dtype=float,
+            ),
+        )
+
+    def validate_array_shape(
+        self,
+        values: np.ndarray,
+    ) -> None:
+        """Validate a two-dimensional array against the grid."""
+        array = np.asarray(values)
+
+        expected_shape = (
+            self.nrow,
+            self.ncol,
+        )
+
+        if array.shape != expected_shape:
+            raise ValueError(
+                "Array shape does not match model grid: "
+                f"expected {expected_shape}, "
+                f"received {array.shape}."
+            )
+
     def local_to_world(
         self,
         x: float | np.ndarray,

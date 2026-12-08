@@ -225,3 +225,98 @@ def test_grid_rejects_empty_crs():
         make_grid(
             crs="",
         )
+
+
+def test_edge_coordinate_arrays_without_rotation():
+    grid = make_grid(
+        xorigin=100.0,
+        yorigin=200.0,
+        angrot=0.0,
+    )
+
+    world_x, world_y = grid.edge_coordinates
+
+    assert world_x.shape == (3, 4)
+    assert world_y.shape == (3, 4)
+
+    assert np.allclose(
+        world_x,
+        [
+            [100.0, 110.0, 130.0, 160.0],
+            [100.0, 110.0, 130.0, 160.0],
+            [100.0, 110.0, 130.0, 160.0],
+        ],
+    )
+
+    assert np.allclose(
+        world_y,
+        [
+            [220.0, 220.0, 220.0, 220.0],
+            [215.0, 215.0, 215.0, 215.0],
+            [200.0, 200.0, 200.0, 200.0],
+        ],
+    )
+
+
+def test_center_coordinate_arrays_without_rotation():
+    grid = make_grid(
+        xorigin=100.0,
+        yorigin=200.0,
+        angrot=0.0,
+    )
+
+    world_x, world_y = grid.center_coordinates
+
+    assert world_x.shape == (2, 3)
+    assert world_y.shape == (2, 3)
+
+    assert np.allclose(
+        world_x,
+        [
+            [105.0, 120.0, 145.0],
+            [105.0, 120.0, 145.0],
+        ],
+    )
+
+    assert np.allclose(
+        world_y,
+        [
+            [217.5, 217.5, 217.5],
+            [207.5, 207.5, 207.5],
+        ],
+    )
+
+
+def test_rotated_coordinate_arrays():
+    grid = make_grid(
+        xorigin=100.0,
+        yorigin=200.0,
+        angrot=90.0,
+    )
+
+    edge_x, edge_y = grid.edge_coordinates
+    center_x, center_y = grid.center_coordinates
+
+    assert edge_x.shape == (3, 4)
+    assert edge_y.shape == (3, 4)
+    assert center_x.shape == (2, 3)
+    assert center_y.shape == (2, 3)
+
+    assert edge_x[0, 0] == pytest.approx(80.0)
+    assert edge_y[0, 0] == pytest.approx(200.0)
+
+
+def test_grid_accepts_matching_array_shape():
+    grid = make_grid()
+
+    grid.validate_array_shape(np.zeros((2, 3)))
+
+
+def test_grid_rejects_mismatched_array_shape():
+    grid = make_grid()
+
+    with pytest.raises(
+        ValueError,
+        match="does not match model grid",
+    ):
+        grid.validate_array_shape(np.zeros((3, 2)))
