@@ -42,6 +42,8 @@ from chikasui.visualization.settings import (
     ColorScaleSettings,
 )
 
+WINDOW_STATE_VERSION = 1
+
 COLORMAP_NAMES = (
     "viridis",
     "plasma",
@@ -375,8 +377,9 @@ class MainWindow(QMainWindow):
 
         self.setStatusBar(QStatusBar())
 
-    def _build_actions(self):
-        toolbar = QToolBar("Main")
+    def _build_actions(self) -> None:
+        toolbar = QToolBar("Main", self)
+        toolbar.setObjectName("mainToolBar")
         self.addToolBar(toolbar)
         open_action = QAction("Open result", self)
         open_action.triggered.connect(self.open_file)
@@ -404,7 +407,10 @@ class MainWindow(QMainWindow):
             self.restoreGeometry(geometry)
 
         if state is not None:
-            self.restoreState(state)
+            self.restoreState(
+                state,
+                WINDOW_STATE_VERSION,
+            )
 
     def closeEvent(self, event):
         self.settings.setValue(
@@ -413,7 +419,7 @@ class MainWindow(QMainWindow):
         )
         self.settings.setValue(
             "windowState",
-            self.saveState(),
+            self.saveState(WINDOW_STATE_VERSION),
         )
         super().closeEvent(event)
 
