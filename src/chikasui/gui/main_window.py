@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QHBoxLayout,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -24,12 +25,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from chikasui.gui.dialogs.color_scale_manager import (
+    ColorScaleManagerDialog,
+)
 from chikasui.gui.map_canvas import MapCanvas
 from chikasui.gui.scientific_spinbox import ScientificDoubleSpinBox
 from chikasui.readers.detect import open_result
 from chikasui.readers.modpath import (
     EndpointResult,
     PathlineResult,
+)
+from chikasui.visualization.color_scale_library import (
+    ColorScaleLibrary,
 )
 from chikasui.visualization.settings import (
     ColorScaleSettings,
@@ -60,6 +67,7 @@ class MainWindow(QMainWindow):
         self.settings = QSettings("Chikasui", "Chikasui")
         self.result = None
         self.current_array: np.ndarray | None = None
+        self.color_scale_library = ColorScaleLibrary()
         self._color_scale = ColorScaleSettings()
         self._updating_color_controls = False
         self.process = QProcess(self)
@@ -266,6 +274,23 @@ class MainWindow(QMainWindow):
         self.colormap_combo.setCurrentText("viridis")
         self.colormap_combo.currentTextChanged.connect(self.refresh_view)
 
+        self.manage_colormaps_button = QPushButton("Manage...")
+        self.manage_colormaps_button.clicked.connect(self.open_color_scale_manager)
+
+        colormap_row = QWidget()
+        colormap_layout = QHBoxLayout(colormap_row)
+        colormap_layout.setContentsMargins(
+            0,
+            0,
+            0,
+            0,
+        )
+        colormap_layout.addWidget(
+            self.colormap_combo,
+            stretch=1,
+        )
+        colormap_layout.addWidget(self.manage_colormaps_button)
+
         self.reverse_colormap_check = QCheckBox("Reverse")
         self.reverse_colormap_check.toggled.connect(self.refresh_view)
 
@@ -321,7 +346,7 @@ class MainWindow(QMainWindow):
         form.addRow("File", self.file_label)
         form.addRow("Time", self.time_combo)
         form.addRow("Layer", self.layer_spin)
-        form.addRow("Colormap", self.colormap_combo)
+        form.addRow("Colormap", colormap_row)
         form.addRow("Reverse", self.reverse_colormap_check)
         form.addRow("Scale", self.log_check)
         form.addRow("Auto range", self.auto_range_check)
@@ -391,6 +416,30 @@ class MainWindow(QMainWindow):
             self.saveState(),
         )
         super().closeEvent(event)
+
+    def open_color_scale_manager(
+        self,
+    ) -> None:
+        dialog = ColorScaleManagerDialog(
+            parent=self,
+            library=self.color_scale_library,
+        )
+        dialog.library_changed.connect(self._on_color_scale_library_changed)
+        dialog.exec()
+
+        self.color_scale_library = dialog.library
+        self._on_color_scale_library_changed()
+
+    def _on_color_scale_library_changed(
+        self,
+    ) -> None:
+        if self.color_scale_library.path is None:
+            return
+
+        self.statusBar().showMessage(
+            (f"Color-scale library: {self.color_scale_library.path}"),
+            5000,
+        )
 
     def open_file(self):
         start = self.settings.value("lastDirectory", str(Path.home()))
