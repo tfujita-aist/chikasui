@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-from matplotlib.colors import LogNorm, Normalize
+from matplotlib.colors import (
+    Colormap,
+    LogNorm,
+    Normalize,
+)
 from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator, MultipleLocator
 from mpl_toolkits.axes_grid1 import make_axes_locatable
@@ -46,7 +50,7 @@ class MapCanvas(FigureCanvasQTAgg):
         title: str,
         log_scale: bool = False,
         contours: bool = True,
-        colormap: str = "viridis",
+        colormap: str | Colormap = "viridis",
         minimum: float | None = None,
         maximum: float | None = None,
         tick_interval: float | None = None,

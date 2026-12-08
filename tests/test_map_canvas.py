@@ -2,6 +2,11 @@ import numpy as np
 import pytest
 
 from chikasui.gui.map_canvas import MapCanvas
+from chikasui.visualization.colormaps import (
+    AxisScale,
+    ColorInterval,
+    CustomColorScale,
+)
 
 
 def test_linear_contour_levels_cover_valid_range():
@@ -304,3 +309,96 @@ def test_contour_opacity_outside_range_is_rejected(qtbot):
             title="Invalid contour opacity",
             contour_opacity=-0.1,
         )
+
+
+def test_show_array_accepts_custom_colormap(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    scale = CustomColorScale.create(
+        name="Custom",
+        axis_scale=AxisScale.LINEAR,
+        intervals=[
+            ColorInterval(
+                minimum=0.0,
+                minimum_color="blue",
+                maximum=0.5,
+                maximum_color="cyan",
+            ),
+            ColorInterval(
+                minimum=0.5,
+                minimum_color="yellow",
+                maximum=1.0,
+                maximum_color="red",
+            ),
+        ],
+    )
+
+    colormap = scale.to_colormap(samples=2048)
+    values = np.linspace(
+        0.0,
+        1.0,
+        num=100,
+    ).reshape(10, 10)
+
+    canvas.show_array(
+        values,
+        title="Custom scale",
+        colormap=colormap,
+        minimum=scale.minimum,
+        maximum=scale.maximum,
+    )
+
+    image = canvas.axes.images[0]
+
+    assert image.get_cmap().name == (colormap.name)
+    assert image.norm.vmin == pytest.approx(0.0)
+    assert image.norm.vmax == pytest.approx(1.0)
+
+
+def test_show_array_accepts_log_custom_colormap(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    scale = CustomColorScale.create(
+        name="Log custom",
+        axis_scale=AxisScale.LOGARITHMIC,
+        intervals=[
+            ColorInterval(
+                minimum=1.0e-6,
+                minimum_color="blue",
+                maximum=1.0e-3,
+                maximum_color="cyan",
+            ),
+            ColorInterval(
+                minimum=1.0e-3,
+                minimum_color="yellow",
+                maximum=1.0,
+                maximum_color="red",
+            ),
+        ],
+    )
+
+    values = np.geomspace(
+        scale.minimum,
+        scale.maximum,
+        num=100,
+    ).reshape(10, 10)
+
+    canvas.show_array(
+        values,
+        title="Log custom scale",
+        log_scale=True,
+        colormap=scale.to_colormap(samples=2048),
+        minimum=scale.minimum,
+        maximum=scale.maximum,
+    )
+
+    image = canvas.axes.images[0]
+
+    assert image.norm.vmin == pytest.approx(1.0e-6)
+    assert image.norm.vmax == pytest.approx(1.0)

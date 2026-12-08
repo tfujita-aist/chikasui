@@ -38,6 +38,10 @@ from chikasui.readers.modpath import (
 from chikasui.visualization.color_scale_library import (
     ColorScaleLibrary,
 )
+from chikasui.visualization.colormaps import (
+    AxisScale,
+    CustomColorScale,
+)
 from chikasui.visualization.settings import (
     ColorScaleSettings,
 )
@@ -60,6 +64,10 @@ COLORMAP_NAMES = (
     "coolwarm",
 )
 
+BUILTIN_COLORMAP_PREFIX = "builtin:"
+CUSTOM_COLORMAP_PREFIX = "custom:"
+DEFAULT_COLORMAP_NAME = "viridis"
+
 
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -70,6 +78,8 @@ class MainWindow(QMainWindow):
         self.result = None
         self.current_array: np.ndarray | None = None
         self.color_scale_library = ColorScaleLibrary()
+        self._active_custom_scale_id: str | None = None
+        self._builtin_auto_range = True
         self._color_scale = ColorScaleSettings()
         self._updating_color_controls = False
         self.process = QProcess(self)
@@ -112,6 +122,14 @@ class MainWindow(QMainWindow):
         checkbox.blockSignals(blocked)
 
     def _update_color_range_controls(self) -> None:
+        if self._active_custom_scale_id is not None:
+            self.log_check.setEnabled(False)
+            self.auto_range_check.setEnabled(False)
+            self.minimum_spin.setEnabled(False)
+            self.maximum_spin.setEnabled(False)
+            self.tick_interval_spin.setEnabled(False)
+            return
+
         manual_range = not self.auto_range_check.isChecked()
         logarithmic = self.log_check.isChecked()
 
@@ -243,6 +261,177 @@ class MainWindow(QMainWindow):
 
         self.refresh_view()
 
+    def _populate_colormap_combo(
+        self,
+        *,
+        selected_key: str | None = None,
+    ) -> None:
+        """Populate built-in and custom color-scale choices."""
+        if selected_key is None:
+            selected_key = (
+                self.colormap_combo.currentData()
+                if hasattr(
+                    self,
+                    "colormap_combo",
+                )
+                else None
+            )
+
+        self.colormap_combo.blockSignals(True)
+
+        try:
+            self.colormap_combo.clear()
+
+            for name in COLORMAP_NAMES:
+                self.colormap_combo.addItem(
+                    name,
+                    (f"{BUILTIN_COLORMAP_PREFIX}{name}"),
+                )
+
+            for scale in self.color_scale_library.scales:
+                self.colormap_combo.addItem(
+                    f"Custom: {scale.name}",
+                    (f"{CUSTOM_COLORMAP_PREFIX}{scale.id}"),
+                )
+
+            selected_index = (
+                self.colormap_combo.findData(selected_key) if selected_key is not None else -1
+            )
+
+            if selected_index < 0:
+                selected_index = self.colormap_combo.findData(
+                    f"{BUILTIN_COLORMAP_PREFIX}{DEFAULT_COLORMAP_NAME}"
+                )
+
+            if selected_index >= 0:
+                self.colormap_combo.setCurrentIndex(selected_index)
+        finally:
+            self.colormap_combo.blockSignals(False)
+
+    def _selected_custom_scale(
+        self,
+    ) -> CustomColorScale | None:
+        """Return the custom scale selected in the combo box."""
+        key = self.colormap_combo.currentData()
+
+        if not isinstance(key, str):
+            return None
+
+        if not key.startswith(CUSTOM_COLORMAP_PREFIX):
+            return None
+
+        scale_id = key.removeprefix(CUSTOM_COLORMAP_PREFIX)
+
+        try:
+            return self.color_scale_library.get(scale_id)
+        except ValueError:
+            return None
+
+    def _on_colormap_changed(
+        self,
+        _index: int,
+    ) -> None:
+        """Apply control-state changes for the selected color map."""
+        custom_scale = self._selected_custom_scale()
+
+        if custom_scale is None:
+            was_custom = self._active_custom_scale_id is not None
+            self._active_custom_scale_id = None
+
+            if was_custom:
+                self._restore_builtin_color_controls()
+            else:
+                self._update_color_range_controls()
+
+            self.refresh_view()
+            return
+
+        if self._active_custom_scale_id is None:
+            self._capture_builtin_color_controls()
+
+        self._active_custom_scale_id = custom_scale.id
+        self._apply_custom_scale_controls(custom_scale)
+        self.refresh_view()
+
+    def _capture_builtin_color_controls(
+        self,
+    ) -> None:
+        """Remember built-in color controls before custom selection."""
+        self._builtin_auto_range = self.auto_range_check.isChecked()
+
+        self._color_scale.minimum = self.minimum_spin.value()
+        self._color_scale.maximum = self.maximum_spin.value()
+        self._color_scale.tick_interval = self.tick_interval_spin.value()
+        self._color_scale.logarithmic = self.log_check.isChecked()
+
+    def _apply_custom_scale_controls(
+        self,
+        scale: CustomColorScale,
+    ) -> None:
+        """Display and lock controls owned by a custom scale."""
+        self._updating_color_controls = True
+
+        try:
+            self._set_checkbox_value(
+                self.log_check,
+                (scale.axis_scale == AxisScale.LOGARITHMIC),
+            )
+            self._set_checkbox_value(
+                self.auto_range_check,
+                False,
+            )
+            self._set_spinbox_value(
+                self.minimum_spin,
+                scale.minimum,
+            )
+            self._set_spinbox_value(
+                self.maximum_spin,
+                scale.maximum,
+            )
+
+            self.log_check.setEnabled(False)
+            self.auto_range_check.setEnabled(False)
+            self.minimum_spin.setEnabled(False)
+            self.maximum_spin.setEnabled(False)
+            self.tick_interval_spin.setEnabled(False)
+        finally:
+            self._updating_color_controls = False
+
+    def _restore_builtin_color_controls(
+        self,
+    ) -> None:
+        """Restore controls used before a custom scale was selected."""
+        self._updating_color_controls = True
+
+        try:
+            self.log_check.setEnabled(True)
+            self.auto_range_check.setEnabled(True)
+
+            self._set_checkbox_value(
+                self.log_check,
+                self._color_scale.logarithmic,
+            )
+            self._set_checkbox_value(
+                self.auto_range_check,
+                self._builtin_auto_range,
+            )
+            self._set_spinbox_value(
+                self.minimum_spin,
+                self._color_scale.minimum,
+            )
+            self._set_spinbox_value(
+                self.maximum_spin,
+                self._color_scale.maximum,
+            )
+            self._set_spinbox_value(
+                self.tick_interval_spin,
+                self._color_scale.tick_interval,
+            )
+        finally:
+            self._updating_color_controls = False
+
+        self._update_color_range_controls()
+
     def _build_ui(self):
         self.canvas = MapCanvas()
 
@@ -272,9 +461,8 @@ class MainWindow(QMainWindow):
         self.layer_spin.valueChanged.connect(self.refresh_view)
 
         self.colormap_combo = QComboBox()
-        self.colormap_combo.addItems(COLORMAP_NAMES)
-        self.colormap_combo.setCurrentText("viridis")
-        self.colormap_combo.currentTextChanged.connect(self.refresh_view)
+        self._populate_colormap_combo()
+        self.colormap_combo.currentIndexChanged.connect(self._on_colormap_changed)
 
         self.manage_colormaps_button = QPushButton("Manage...")
         self.manage_colormaps_button.clicked.connect(self.open_color_scale_manager)
@@ -459,20 +647,36 @@ class MainWindow(QMainWindow):
     def open_color_scale_manager(
         self,
     ) -> None:
+        selected_key = self.colormap_combo.currentData()
+
         dialog = ColorScaleManagerDialog(
             parent=self,
             library=self.color_scale_library,
         )
-        dialog.library_changed.connect(self._on_color_scale_library_changed)
         dialog.exec()
 
         self.color_scale_library = dialog.library
+        self._populate_colormap_combo(
+            selected_key=(
+                selected_key
+                if isinstance(
+                    selected_key,
+                    str,
+                )
+                else None
+            )
+        )
+        self._on_colormap_changed(self.colormap_combo.currentIndex())
         self._on_color_scale_library_changed()
 
     def _on_color_scale_library_changed(
         self,
     ) -> None:
         if self.color_scale_library.path is None:
+            self.statusBar().showMessage(
+                "Unsaved color-scale library.",
+                5000,
+            )
             return
 
         self.statusBar().showMessage(
@@ -552,7 +756,11 @@ class MainWindow(QMainWindow):
 
         valid = view[np.isfinite(view)]
 
-        if valid.size and self.auto_range_check.isChecked():
+        if (
+            valid.size
+            and self.auto_range_check.isChecked()
+            and self._active_custom_scale_id is None
+        ):
             if self.log_check.isChecked():
                 scale_values = valid[valid > 0.0]
             else:
@@ -598,32 +806,53 @@ class MainWindow(QMainWindow):
             self._color_scale.maximum = automatic_maximum
 
         self.current_array = view
+
         title = f"{self.result.metadata.label} | time={time:g} | layer={self.layer_spin.value()}"
 
-        colormap = self.colormap_combo.currentText()
+        custom_scale = self._selected_custom_scale()
 
-        if self.reverse_colormap_check.isChecked():
-            colormap = f"{colormap}_r"
+        if custom_scale is not None:
+            # Custom scales own their colormap, scale type, and limits.
+            colormap = custom_scale.to_colormap(
+                samples=2048,
+                reverse=(self.reverse_colormap_check.isChecked()),
+            )
+            log_scale = custom_scale.axis_scale == AxisScale.LOGARITHMIC
+            minimum = custom_scale.minimum
+            maximum = custom_scale.maximum
+            tick_interval = None
+        else:
+            # Built-in colormaps use the ordinary Properties controls.
+            colormap_key = self.colormap_combo.currentData()
 
-        automatic_range = self.auto_range_check.isChecked()
+            if isinstance(colormap_key, str) and colormap_key.startswith(BUILTIN_COLORMAP_PREFIX):
+                colormap = colormap_key.removeprefix(BUILTIN_COLORMAP_PREFIX)
+            else:
+                colormap = DEFAULT_COLORMAP_NAME
 
-        minimum = None
-        maximum = None
-        tick_interval = None
+            if self.reverse_colormap_check.isChecked():
+                colormap = f"{colormap}_r"
 
-        if not automatic_range:
-            minimum = self._color_scale.minimum
-            maximum = self._color_scale.maximum
+            log_scale = self.log_check.isChecked()
+            automatic_range = self.auto_range_check.isChecked()
 
-            if not self.log_check.isChecked():
-                tick_interval = self._color_scale.tick_interval
+            minimum = None
+            maximum = None
+            tick_interval = None
+
+            if not automatic_range:
+                minimum = self._color_scale.minimum
+                maximum = self._color_scale.maximum
+
+                if not log_scale:
+                    tick_interval = self._color_scale.tick_interval
 
         try:
             self.canvas.show_array(
                 view,
                 title=title,
-                log_scale=self.log_check.isChecked(),
-                contours=self.contour_check.isChecked(),
+                log_scale=log_scale,
+                contours=(self.contour_check.isChecked()),
                 colormap=colormap,
                 minimum=minimum,
                 maximum=maximum,
@@ -632,12 +861,13 @@ class MainWindow(QMainWindow):
                 contour_opacity=(self.contour_opacity_spin.value() / 100.0),
             )
         except ValueError as exc:
-            self._restore_committed_color_range()
-            self._set_checkbox_value(
-                self.log_check,
-                self._color_scale.logarithmic,
-            )
-            self._update_color_range_controls()
+            if custom_scale is None:
+                self._restore_committed_color_range()
+                self._set_checkbox_value(
+                    self.log_check,
+                    self._color_scale.logarithmic,
+                )
+                self._update_color_range_controls()
 
             self.statusBar().showMessage(
                 str(exc),
@@ -645,7 +875,10 @@ class MainWindow(QMainWindow):
             )
             return
 
-        self._color_scale.logarithmic = self.log_check.isChecked()
+        # A custom scale must not overwrite the remembered built-in
+        # logarithmic setting.
+        if custom_scale is None:
+            self._color_scale.logarithmic = log_scale
 
     def _show_particle_summary(self) -> None:
         result = self.result
