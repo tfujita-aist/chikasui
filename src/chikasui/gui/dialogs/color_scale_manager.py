@@ -3,7 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QColorDialog,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -25,6 +27,9 @@ from chikasui.gui.widgets.color_interval_table import (
     ColorIntervalTable,
     ColorIntervalTableError,
 )
+from chikasui.gui.widgets.color_scale_preview import (
+    ColorScalePreview,
+)
 from chikasui.visualization.color_scale_library import (
     COLOR_SCALE_FILE_SUFFIX,
     ColorScaleLibrary,
@@ -37,6 +42,7 @@ from chikasui.visualization.colormaps import (
     ColorInterval,
     ColorScaleValidationError,
     CustomColorScale,
+    normalize_color,
 )
 
 
@@ -186,6 +192,10 @@ class ColorScaleManagerDialog(QDialog):
 
         editor_layout.addLayout(interval_button_row)
 
+        editor_layout.addWidget(QLabel("Preview"))
+        self.color_scale_preview = ColorScalePreview()
+        editor_layout.addWidget(self.color_scale_preview)
+
         self.apply_properties_button = QPushButton("Apply Properties")
         editor_layout.addWidget(self.apply_properties_button)
 
@@ -221,6 +231,10 @@ class ColorScaleManagerDialog(QDialog):
         self.delete_interval_button.clicked.connect(self.delete_selected_intervals)
         self.paste_intervals_button.clicked.connect(self.paste_intervals)
 
+        self.interval_table.color_cell_activated.connect(self.choose_table_color)
+        self.interval_table.intervals_changed.connect(self.update_scale_preview)
+        self.axis_scale_combo.currentIndexChanged.connect(self.update_scale_preview)
+
         self.button_box.rejected.connect(self.close)
 
     def _set_editor_enabled(
@@ -236,6 +250,8 @@ class ColorScaleManagerDialog(QDialog):
         self.apply_properties_button.setEnabled(enabled)
         self.copy_scale_button.setEnabled(enabled)
         self.delete_scale_button.setEnabled(enabled)
+        if not enabled:
+            self.color_scale_preview.clear_preview()
 
     def _refresh_library_label(self) -> None:
         if self.library.path is None:
@@ -327,6 +343,8 @@ class ColorScaleManagerDialog(QDialog):
         finally:
             self._updating_editor = False
 
+        self.update_scale_preview()
+
     def _current_axis_scale(
         self,
     ) -> AxisScale | None:
@@ -374,6 +392,86 @@ class ColorScaleManagerDialog(QDialog):
                 "Could not paste intervals",
                 str(exc),
             )
+
+    def choose_table_color(
+        self,
+        row: int,
+        column: int,
+    ) -> None:
+        """Open a color chooser for one interval-table cell."""
+        item = self.interval_table.item(
+            row,
+            column,
+        )
+
+        if item is None:
+            initial = QColor("#ffffff")
+        else:
+            try:
+                initial = QColor(normalize_color(item.text()))
+            except ColorScaleValidationError:
+                initial = QColor("#ffffff")
+
+        selected = QColorDialog.getColor(
+            initial,
+            self,
+            "Select interval color",
+        )
+
+        if not selected.isValid():
+            return
+
+        self.interval_table.set_color_cell(
+            row,
+            column,
+            selected.name(QColor.HexRgb),
+        )
+
+    def update_scale_preview(
+        self,
+        *_signal_arguments,
+    ) -> None:
+        """Update the preview from the current interval table."""
+        if self._updating_editor:
+            return
+
+        axis_scale = (
+            self._current_axis_scale()
+        )
+
+        if axis_scale is None:
+            self.color_scale_preview.clear_preview(
+                "Invalid value axis"
+            )
+            return
+
+        try:
+            intervals = (
+                self.interval_table.intervals(
+                    axis_scale=axis_scale
+                )
+            )
+
+            preview_scale = (
+                CustomColorScale.create(
+                    name="Preview",
+                    axis_scale=axis_scale,
+                    intervals=intervals,
+                )
+            )
+        except (
+            ColorIntervalTableError,
+            ColorScaleValidationError,
+            ValueError,
+        ) as exc:
+            self.color_scale_preview.clear_preview(
+                str(exc)
+            )
+            return
+
+        self.color_scale_preview.show_scale(
+            preview_scale
+        )
 
     def _default_scale(
         self,

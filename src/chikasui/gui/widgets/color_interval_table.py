@@ -7,7 +7,10 @@ import math
 from dataclasses import dataclass
 
 from PySide6.QtCore import Signal
-from PySide6.QtGui import QKeySequence
+from PySide6.QtGui import (
+    QColor,
+    QKeySequence,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -28,6 +31,11 @@ COLUMN_MAXIMUM = 2
 COLUMN_MAXIMUM_COLOR = 3
 
 COLUMN_COUNT = 4
+
+COLOR_COLUMNS = (
+    COLUMN_MINIMUM_COLOR,
+    COLUMN_MAXIMUM_COLOR,
+)
 
 COLUMN_HEADERS = (
     "Minimum",
@@ -188,6 +196,10 @@ class ColorIntervalTable(QTableWidget):
     """Editable table for interval-based custom color scales."""
 
     intervals_changed = Signal()
+    color_cell_activated = Signal(
+        int,
+        int,
+    )
 
     def __init__(
         self,
@@ -220,7 +232,59 @@ class ColorIntervalTable(QTableWidget):
             130,
         )
 
-        self.itemChanged.connect(self.intervals_changed)
+        self.itemChanged.connect(self._on_item_changed)
+        self.cellDoubleClicked.connect(self._on_cell_double_clicked)
+
+    def _on_cell_double_clicked(
+        self,
+        row: int,
+        column: int,
+    ) -> None:
+        if column not in COLOR_COLUMNS:
+            return
+
+        self.color_cell_activated.emit(
+            row,
+            column,
+        )
+
+    def set_color_cell(
+        self,
+        row: int,
+        column: int,
+        color_text: str,
+    ) -> None:
+        """Set one color cell using a normalized color."""
+        if column not in COLOR_COLUMNS:
+            raise ValueError("The selected table column is not a color column.")
+
+        if row < 0 or row >= self.rowCount():
+            raise IndexError("Color table row is out of range.")
+
+        item = self.item(
+            row,
+            column,
+        )
+
+        if item is None:
+            item = QTableWidgetItem()
+            self.setItem(
+                row,
+                column,
+                item,
+            )
+
+        self.blockSignals(True)
+
+        try:
+            _apply_color_to_item(
+                item,
+                color_text,
+            )
+        finally:
+            self.blockSignals(False)
+
+        self.intervals_changed.emit()
 
     def set_intervals(
         self,
@@ -239,6 +303,25 @@ class ColorIntervalTable(QTableWidget):
 
         self.intervals_changed.emit()
 
+    def _on_item_changed(
+        self,
+        item: QTableWidgetItem,
+    ) -> None:
+        if item.column() in COLOR_COLUMNS:
+            try:
+                self.blockSignals(True)
+                _apply_color_to_item(
+                    item,
+                    item.text(),
+                )
+            except ColorScaleValidationError:
+                item.setBackground(QColor("#ffcccc"))
+                item.setForeground(QColor("#000000"))
+            finally:
+                self.blockSignals(False)
+
+        self.intervals_changed.emit()
+
     def _append_interval(
         self,
         interval: ColorInterval,
@@ -251,20 +334,30 @@ class ColorIntervalTable(QTableWidget):
             COLUMN_MINIMUM,
             QTableWidgetItem(_format_number(interval.minimum)),
         )
+        minimum_color_item = QTableWidgetItem()
+        _apply_color_to_item(
+            minimum_color_item,
+            interval.minimum_color,
+        )
         self.setItem(
             row,
             COLUMN_MINIMUM_COLOR,
-            QTableWidgetItem(normalize_color(interval.minimum_color)),
+            minimum_color_item,
         )
         self.setItem(
             row,
             COLUMN_MAXIMUM,
             QTableWidgetItem(_format_number(interval.maximum)),
         )
+        maximum_color_item = QTableWidgetItem()
+        _apply_color_to_item(
+            maximum_color_item,
+            interval.maximum_color,
+        )
         self.setItem(
             row,
             COLUMN_MAXIMUM_COLOR,
-            QTableWidgetItem(normalize_color(interval.maximum_color)),
+            maximum_color_item,
         )
 
     def add_interval(
@@ -484,6 +577,23 @@ class ColorIntervalTable(QTableWidget):
             return ""
 
         return item.text().strip()
+
+
+def _apply_color_to_item(
+    item: QTableWidgetItem,
+    color_text: str,
+) -> None:
+    """Apply a validated color to a table cell."""
+    normalized = normalize_color(color_text)
+    color = QColor(normalized)
+
+    item.setText(normalized)
+    item.setBackground(color)
+
+    if color.lightnessF() < 0.5:
+        item.setForeground(QColor("#ffffff"))
+    else:
+        item.setForeground(QColor("#000000"))
 
 
 def _format_number(
