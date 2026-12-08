@@ -21,6 +21,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from chikasui.gui.widgets.color_interval_table import (
+    ColorIntervalTable,
+    ColorIntervalTableError,
+)
 from chikasui.visualization.color_scale_library import (
     COLOR_SCALE_FILE_SUFFIX,
     ColorScaleLibrary,
@@ -31,6 +35,7 @@ from chikasui.visualization.color_scale_library import (
 from chikasui.visualization.colormaps import (
     AxisScale,
     ColorInterval,
+    ColorScaleValidationError,
     CustomColorScale,
 )
 
@@ -160,14 +165,26 @@ class ColorScaleManagerDialog(QDialog):
 
         editor_layout.addLayout(form)
 
-        self.interval_placeholder = QLabel(
-            "The interval table will be added in the next implementation step."
-        )
-        self.interval_placeholder.setWordWrap(True)
-        self.interval_placeholder.setStyleSheet("color: palette(mid);")
+        editor_layout.addWidget(QLabel("Color intervals"))
 
-        editor_layout.addWidget(self.interval_placeholder)
-        editor_layout.addStretch(1)
+        self.interval_table = ColorIntervalTable()
+        editor_layout.addWidget(
+            self.interval_table,
+            stretch=1,
+        )
+
+        interval_button_row = QHBoxLayout()
+
+        self.add_interval_button = QPushButton("Add Interval")
+        self.delete_interval_button = QPushButton("Delete Interval")
+        self.paste_intervals_button = QPushButton("Paste")
+
+        interval_button_row.addWidget(self.add_interval_button)
+        interval_button_row.addWidget(self.delete_interval_button)
+        interval_button_row.addWidget(self.paste_intervals_button)
+        interval_button_row.addStretch(1)
+
+        editor_layout.addLayout(interval_button_row)
 
         self.apply_properties_button = QPushButton("Apply Properties")
         editor_layout.addWidget(self.apply_properties_button)
@@ -200,6 +217,10 @@ class ColorScaleManagerDialog(QDialog):
         self.scale_list.currentItemChanged.connect(self._on_current_item_changed)
         self.apply_properties_button.clicked.connect(self.apply_scale_properties)
 
+        self.add_interval_button.clicked.connect(self.add_interval)
+        self.delete_interval_button.clicked.connect(self.delete_selected_intervals)
+        self.paste_intervals_button.clicked.connect(self.paste_intervals)
+
         self.button_box.rejected.connect(self.close)
 
     def _set_editor_enabled(
@@ -208,6 +229,10 @@ class ColorScaleManagerDialog(QDialog):
     ) -> None:
         self.name_edit.setEnabled(enabled)
         self.axis_scale_combo.setEnabled(enabled)
+        self.interval_table.setEnabled(enabled)
+        self.add_interval_button.setEnabled(enabled)
+        self.delete_interval_button.setEnabled(enabled)
+        self.paste_intervals_button.setEnabled(enabled)
         self.apply_properties_button.setEnabled(enabled)
         self.copy_scale_button.setEnabled(enabled)
         self.delete_scale_button.setEnabled(enabled)
@@ -257,6 +282,7 @@ class ColorScaleManagerDialog(QDialog):
             self._selected_scale_id = None
             self._set_editor_enabled(False)
             self.name_edit.clear()
+            self.interval_table.setRowCount(0)
 
     def _on_current_item_changed(
         self,
@@ -267,6 +293,7 @@ class ColorScaleManagerDialog(QDialog):
             self._selected_scale_id = None
             self._set_editor_enabled(False)
             self.name_edit.clear()
+            self.interval_table.setRowCount(0)
             return
 
         scale_id = current.data(Qt.UserRole)
@@ -296,8 +323,57 @@ class ColorScaleManagerDialog(QDialog):
 
             if index >= 0:
                 self.axis_scale_combo.setCurrentIndex(index)
+            self.interval_table.set_intervals(scale.intervals)
         finally:
             self._updating_editor = False
+
+    def _current_axis_scale(
+        self,
+    ) -> AxisScale | None:
+        axis_scale_data = self.axis_scale_combo.currentData()
+
+        try:
+            return AxisScale(axis_scale_data)
+        except (TypeError, ValueError):
+            return None
+
+    def add_interval(self) -> None:
+        axis_scale = self._current_axis_scale()
+
+        if axis_scale is None:
+            QMessageBox.warning(
+                self,
+                "Invalid value axis",
+                "The selected value axis is invalid.",
+            )
+            return
+
+        try:
+            self.interval_table.add_default_interval(axis_scale)
+        except (
+            ColorIntervalTableError,
+            ColorScaleValidationError,
+        ) as exc:
+            QMessageBox.warning(
+                self,
+                "Could not add interval",
+                str(exc),
+            )
+
+    def delete_selected_intervals(
+        self,
+    ) -> None:
+        self.interval_table.remove_selected_rows()
+
+    def paste_intervals(self) -> None:
+        try:
+            self.interval_table.paste_from_clipboard()
+        except ColorIntervalTableError as exc:
+            QMessageBox.warning(
+                self,
+                "Could not paste intervals",
+                str(exc),
+            )
 
     def _default_scale(
         self,
@@ -393,11 +469,9 @@ class ColorScaleManagerDialog(QDialog):
             return
 
         name = self.name_edit.text().strip()
-        axis_scale_data = self.axis_scale_combo.currentData()
+        axis_scale = self._current_axis_scale()
 
-        try:
-            axis_scale = AxisScale(axis_scale_data)
-        except (TypeError, ValueError):
+        if axis_scale is None:
             QMessageBox.warning(
                 self,
                 "Invalid color scale",
@@ -406,18 +480,21 @@ class ColorScaleManagerDialog(QDialog):
             self._load_scale_into_editor(existing)
             return
 
-        updated = CustomColorScale(
-            id=existing.id,
-            name=name,
-            axis_scale=axis_scale,
-            intervals=existing.intervals,
-        )
-
         try:
+            intervals = self.interval_table.intervals(axis_scale=axis_scale)
+
+            updated = CustomColorScale(
+                id=existing.id,
+                name=name,
+                axis_scale=axis_scale,
+                intervals=intervals,
+            )
             updated.validate()
             self.library.update(updated)
         except (
+            ColorIntervalTableError,
             DuplicateColorScaleNameError,
+            ColorScaleValidationError,
             ValueError,
         ) as exc:
             QMessageBox.warning(
@@ -425,7 +502,6 @@ class ColorScaleManagerDialog(QDialog):
                 "Invalid color scale",
                 str(exc),
             )
-            self._load_scale_into_editor(existing)
             return
 
         self._refresh_scale_list(selected_id=updated.id)
