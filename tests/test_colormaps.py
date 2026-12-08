@@ -91,6 +91,49 @@ def test_create_scale_assigns_valid_uuid():
     assert scale.name == "Example"
 
 
+def test_create_normalizes_interval_colors():
+    scale = CustomColorScale.create(
+        name="Normalized colors",
+        axis_scale=AxisScale.LINEAR,
+        intervals=[
+            ColorInterval(
+                minimum=0.0,
+                minimum_color="blue",
+                maximum=0.5,
+                maximum_color="#F00",
+            ),
+            ColorInterval(
+                minimum=0.5,
+                minimum_color="rgb(0, 255, 0)",
+                maximum=1.0,
+                maximum_color="255, 255, 255",
+            ),
+        ],
+    )
+
+    assert scale.intervals[0].minimum_color == ("#0000ff")
+    assert scale.intervals[0].maximum_color == ("#ff0000")
+    assert scale.intervals[1].minimum_color == ("#00ff00")
+    assert scale.intervals[1].maximum_color == ("#ffffff")
+
+
+def test_create_strips_scale_name():
+    scale = CustomColorScale.create(
+        name="  PFOS scale  ",
+        axis_scale=AxisScale.LINEAR,
+        intervals=[
+            ColorInterval(
+                minimum=0.0,
+                minimum_color="blue",
+                maximum=1.0,
+                maximum_color="red",
+            ),
+        ],
+    )
+
+    assert scale.name == "PFOS scale"
+
+
 def test_scale_requires_name():
     with pytest.raises(
         ColorScaleValidationError,

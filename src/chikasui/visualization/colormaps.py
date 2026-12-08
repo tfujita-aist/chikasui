@@ -164,14 +164,25 @@ class CustomColorScale:
         axis_scale: AxisScale,
         intervals: (list[ColorInterval] | tuple[ColorInterval, ...]),
     ) -> CustomColorScale:
-        """Create a custom scale with a new UUID."""
+        """Create a normalized custom scale with a new UUID."""
+        normalized_intervals = tuple(
+            ColorInterval(
+                minimum=interval.minimum,
+                minimum_color=normalize_color(interval.minimum_color),
+                maximum=interval.maximum,
+                maximum_color=normalize_color(interval.maximum_color),
+            )
+            for interval in intervals
+        )
+
         scale = cls(
             id=str(uuid4()),
-            name=name,
+            name=name.strip(),
             axis_scale=axis_scale,
-            intervals=tuple(intervals),
+            intervals=normalized_intervals,
         )
         scale.validate()
+
         return scale
 
     def validate(self) -> None:
