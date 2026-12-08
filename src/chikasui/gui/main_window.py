@@ -37,6 +37,7 @@ from chikasui.readers.modpath import (
 )
 from chikasui.visualization.color_scale_library import (
     ColorScaleLibrary,
+    ColorScaleLibraryError,
 )
 from chikasui.visualization.colormaps import (
     AxisScale,
@@ -68,6 +69,20 @@ BUILTIN_COLORMAP_PREFIX = "builtin:"
 CUSTOM_COLORMAP_PREFIX = "custom:"
 DEFAULT_COLORMAP_NAME = "viridis"
 
+SETTINGS_LIBRARY_PATH = "display/colorScaleLibraryPath"
+SETTINGS_COLORMAP_KEY = "display/colormapKey"
+SETTINGS_REVERSE_COLORMAP = "display/reverseColormap"
+SETTINGS_LOGARITHMIC = "display/logarithmic"
+SETTINGS_AUTO_RANGE = "display/autoRange"
+SETTINGS_MINIMUM = "display/minimum"
+SETTINGS_MAXIMUM = "display/maximum"
+SETTINGS_TICK_INTERVAL = "display/tickInterval"
+SETTINGS_FILL_OPACITY = "display/fillOpacity"
+SETTINGS_SHOW_CONTOURS = "display/showContours"
+SETTINGS_CONTOUR_OPACITY = "display/contourOpacity"
+SETTINGS_MASK_NO_DATA = "display/maskNoData"
+SETTINGS_NO_DATA_VALUE = "display/noDataValue"
+
 
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -91,6 +106,7 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._build_actions()
         self._restore_window_state()
+        self._restore_display_state()
 
     @staticmethod
     def _create_value_spinbox() -> QDoubleSpinBox:
@@ -120,6 +136,80 @@ class MainWindow(QMainWindow):
         blocked = checkbox.blockSignals(True)
         checkbox.setChecked(checked)
         checkbox.blockSignals(blocked)
+
+    @staticmethod
+    def _setting_as_bool(
+        value,
+        *,
+        default: bool,
+    ) -> bool:
+        """Convert a QSettings value to bool safely."""
+        if value is None:
+            return default
+
+        if isinstance(value, bool):
+            return value
+
+        if isinstance(value, int):
+            return bool(value)
+
+        if isinstance(value, str):
+            normalized = value.strip().casefold()
+
+            if normalized in {
+                "1",
+                "true",
+                "yes",
+                "on",
+            }:
+                return True
+
+            if normalized in {
+                "0",
+                "false",
+                "no",
+                "off",
+                "",
+            }:
+                return False
+
+        return default
+
+    @staticmethod
+    def _setting_as_float(
+        value,
+        *,
+        default: float,
+    ) -> float:
+        """Convert a QSettings value to a finite float."""
+        try:
+            converted = float(value)
+        except (TypeError, ValueError):
+            return default
+
+        if not np.isfinite(converted):
+            return default
+
+        return converted
+
+    @staticmethod
+    def _setting_as_int(
+        value,
+        *,
+        default: int,
+        minimum: int,
+        maximum: int,
+    ) -> int:
+        """Convert and clamp a QSettings value to int."""
+        try:
+            converted = int(value)
+        except (TypeError, ValueError):
+            return default
+
+        return max(
+            minimum,
+            min(maximum, converted),
+        )
 
     def _update_color_range_controls(self) -> None:
         if self._active_custom_scale_id is not None:
@@ -613,6 +703,242 @@ class MainWindow(QMainWindow):
                 WINDOW_STATE_VERSION,
             )
 
+    def _restore_display_state(self) -> None:
+        """Restore the previous color library and display controls."""
+        self._updating_color_controls = True
+
+        try:
+            self._restore_color_scale_library()
+
+            logarithmic = self._setting_as_bool(
+                self.settings.value(SETTINGS_LOGARITHMIC),
+                default=False,
+            )
+            auto_range = self._setting_as_bool(
+                self.settings.value(SETTINGS_AUTO_RANGE),
+                default=True,
+            )
+            reverse = self._setting_as_bool(
+                self.settings.value(SETTINGS_REVERSE_COLORMAP),
+                default=False,
+            )
+            show_contours = self._setting_as_bool(
+                self.settings.value(SETTINGS_SHOW_CONTOURS),
+                default=True,
+            )
+            mask_no_data = self._setting_as_bool(
+                self.settings.value(SETTINGS_MASK_NO_DATA),
+                default=True,
+            )
+
+            minimum = self._setting_as_float(
+                self.settings.value(SETTINGS_MINIMUM),
+                default=0.0,
+            )
+            maximum = self._setting_as_float(
+                self.settings.value(SETTINGS_MAXIMUM),
+                default=1.0,
+            )
+            tick_interval = self._setting_as_float(
+                self.settings.value(SETTINGS_TICK_INTERVAL),
+                default=0.1,
+            )
+            no_data_value = self._setting_as_float(
+                self.settings.value(SETTINGS_NO_DATA_VALUE),
+                default=-999.0,
+            )
+
+            fill_opacity = self._setting_as_int(
+                self.settings.value(SETTINGS_FILL_OPACITY),
+                default=100,
+                minimum=0,
+                maximum=100,
+            )
+            contour_opacity = self._setting_as_int(
+                self.settings.value(SETTINGS_CONTOUR_OPACITY),
+                default=75,
+                minimum=0,
+                maximum=100,
+            )
+
+            # Invalid stored manual limits must not prevent startup.
+            if maximum <= minimum:
+                minimum = 0.0
+                maximum = 1.0
+                auto_range = True
+
+            if logarithmic and minimum <= 0.0:
+                logarithmic = False
+
+            if tick_interval <= 0.0:
+                tick_interval = 0.1
+
+            self._set_checkbox_value(
+                self.reverse_colormap_check,
+                reverse,
+            )
+            self._set_checkbox_value(
+                self.log_check,
+                logarithmic,
+            )
+            self._set_checkbox_value(
+                self.auto_range_check,
+                auto_range,
+            )
+            self._set_checkbox_value(
+                self.contour_check,
+                show_contours,
+            )
+            self._set_checkbox_value(
+                self.mask_value_check,
+                mask_no_data,
+            )
+
+            self._set_spinbox_value(
+                self.minimum_spin,
+                minimum,
+            )
+            self._set_spinbox_value(
+                self.maximum_spin,
+                maximum,
+            )
+            self._set_spinbox_value(
+                self.tick_interval_spin,
+                tick_interval,
+            )
+            self._set_spinbox_value(
+                self.mask_value_spin,
+                no_data_value,
+            )
+
+            self.fill_opacity_spin.setValue(fill_opacity)
+            self.contour_opacity_spin.setValue(contour_opacity)
+
+            self._color_scale.minimum = minimum
+            self._color_scale.maximum = maximum
+            self._color_scale.tick_interval = tick_interval
+            self._color_scale.logarithmic = logarithmic
+            self._builtin_auto_range = auto_range
+
+            selected_key = self.settings.value(
+                SETTINGS_COLORMAP_KEY,
+                (f"{BUILTIN_COLORMAP_PREFIX}{DEFAULT_COLORMAP_NAME}"),
+            )
+
+            if not isinstance(
+                selected_key,
+                str,
+            ):
+                selected_key = f"{BUILTIN_COLORMAP_PREFIX}{DEFAULT_COLORMAP_NAME}"
+
+            self._populate_colormap_combo(selected_key=selected_key)
+        finally:
+            self._updating_color_controls = False
+
+        self._on_colormap_changed(self.colormap_combo.currentIndex())
+        self._update_color_range_controls()
+
+    def _restore_color_scale_library(
+        self,
+    ) -> None:
+        """Load the last color-scale library if it still exists."""
+        saved_path = self.settings.value(
+            SETTINGS_LIBRARY_PATH,
+            "",
+        )
+
+        if not isinstance(saved_path, str):
+            return
+
+        saved_path = saved_path.strip()
+
+        if not saved_path:
+            return
+
+        path = Path(saved_path).expanduser()
+
+        if not path.is_file():
+            self.statusBar().showMessage(
+                ("The previous color-scale library could not be found."),
+                5000,
+            )
+            return
+
+        try:
+            self.color_scale_library = ColorScaleLibrary.load(path)
+        except ColorScaleLibraryError as exc:
+            self.statusBar().showMessage(
+                (f"Could not restore the previous color-scale library: {exc}"),
+                8000,
+            )
+
+    def _save_display_state(self) -> None:
+        """Save the current library path and display controls."""
+        library_path = (
+            str(self.color_scale_library.path) if self.color_scale_library.path is not None else ""
+        )
+
+        self.settings.setValue(
+            SETTINGS_LIBRARY_PATH,
+            library_path,
+        )
+
+        colormap_key = self.colormap_combo.currentData()
+
+        if not isinstance(colormap_key, str):
+            colormap_key = f"{BUILTIN_COLORMAP_PREFIX}{DEFAULT_COLORMAP_NAME}"
+
+        self.settings.setValue(
+            SETTINGS_COLORMAP_KEY,
+            colormap_key,
+        )
+        self.settings.setValue(
+            SETTINGS_REVERSE_COLORMAP,
+            self.reverse_colormap_check.isChecked(),
+        )
+        self.settings.setValue(
+            SETTINGS_LOGARITHMIC,
+            self.log_check.isChecked(),
+        )
+        self.settings.setValue(
+            SETTINGS_AUTO_RANGE,
+            self.auto_range_check.isChecked(),
+        )
+        self.settings.setValue(
+            SETTINGS_MINIMUM,
+            self.minimum_spin.value(),
+        )
+        self.settings.setValue(
+            SETTINGS_MAXIMUM,
+            self.maximum_spin.value(),
+        )
+        self.settings.setValue(
+            SETTINGS_TICK_INTERVAL,
+            self.tick_interval_spin.value(),
+        )
+        self.settings.setValue(
+            SETTINGS_FILL_OPACITY,
+            self.fill_opacity_spin.value(),
+        )
+        self.settings.setValue(
+            SETTINGS_SHOW_CONTOURS,
+            self.contour_check.isChecked(),
+        )
+        self.settings.setValue(
+            SETTINGS_CONTOUR_OPACITY,
+            self.contour_opacity_spin.value(),
+        )
+        self.settings.setValue(
+            SETTINGS_MASK_NO_DATA,
+            self.mask_value_check.isChecked(),
+        )
+        self.settings.setValue(
+            SETTINGS_NO_DATA_VALUE,
+            self.mask_value_spin.value(),
+        )
+
+        self.settings.sync()
+
     def reset_window_layout(self) -> None:
         """Restore the default dock and toolbar layout."""
         self.addDockWidget(
@@ -633,7 +959,9 @@ class MainWindow(QMainWindow):
             3000,
         )
 
-    def closeEvent(self, event):
+    def closeEvent(self, event) -> None:
+        self._save_display_state()
+
         self.settings.setValue(
             "windowGeometry",
             self.saveGeometry(),
@@ -642,6 +970,8 @@ class MainWindow(QMainWindow):
             "windowState",
             self.saveState(WINDOW_STATE_VERSION),
         )
+        self.settings.sync()
+
         super().closeEvent(event)
 
     def open_color_scale_manager(
@@ -656,6 +986,14 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
         self.color_scale_library = dialog.library
+
+        if self.color_scale_library.path is not None:
+            self.settings.setValue(
+                SETTINGS_LIBRARY_PATH,
+                str(self.color_scale_library.path),
+            )
+            self.settings.sync()
+
         self._populate_colormap_combo(
             selected_key=(
                 selected_key
