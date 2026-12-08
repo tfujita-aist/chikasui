@@ -6,9 +6,13 @@ from matplotlib.backends.backend_qtagg import (
 )
 from matplotlib.figure import Figure
 from matplotlib.ticker import (
-    LogFormatter,
+    LogFormatterMathtext,
+    LogLocator,
     MaxNLocator,
+    NullLocator,
+    ScalarFormatter,
 )
+from PySide6.QtWidgets import QSizePolicy
 
 from chikasui.visualization.colormaps import (
     AxisScale,
@@ -24,14 +28,22 @@ class ColorScalePreview(FigureCanvasQTAgg):
         parent=None,
     ) -> None:
         self.figure = Figure(
-            figsize=(6.0, 1.35),
-            layout="constrained",
+            figsize=(6.0, 0.5),
         )
         super().__init__(self.figure)
 
         self.setParent(parent)
-        self.setMinimumHeight(115)
-        self.setMaximumHeight(150)
+        self.setFixedHeight(52)
+        self.setSizePolicy(
+            QSizePolicy.Expanding,
+            QSizePolicy.Fixed,
+        )
+        self.figure.subplots_adjust(
+            left=0.025,
+            right=0.975,
+            bottom=0.30,
+            top=0.78,
+        )
 
         self.axes = self.figure.add_subplot(111)
         self._last_scale: CustomColorScale | None = None
@@ -122,13 +134,42 @@ class ColorScalePreview(FigureCanvasQTAgg):
         self.axes.set_ylabel("")
 
         if scale.axis_scale == AxisScale.LOGARITHMIC:
-            self.axes.xaxis.set_major_formatter(LogFormatter())
+            self.axes.xaxis.set_major_locator(
+                LogLocator(
+                    base=10.0,
+                    subs=(1.0,),
+                )
+            )
+            self.axes.xaxis.set_major_formatter(
+                LogFormatterMathtext(
+                    base=10.0,
+                    labelOnlyBase=True,
+                )
+            )
+
+            # Keep the compact preview readable. Intermediate values
+            # such as 2 x 10^-1 are represented by position rather
+            # than additional tick marks and labels.
+            self.axes.xaxis.set_minor_locator(NullLocator())
         else:
             self.axes.xaxis.set_major_locator(MaxNLocator(nbins=6))
+            self.axes.xaxis.set_major_formatter(ScalarFormatter())
+            self.axes.xaxis.set_minor_locator(NullLocator())
 
         self.axes.tick_params(
             axis="x",
-            labelsize=8,
+            labelsize=6,
+            pad=1,
+            length=1.5,
+            width=0.6,
+        )
+
+        for spine in self.axes.spines.values():
+            spine.set_linewidth(0.6)
+
+        self.axes.margins(
+            x=0.0,
+            y=0.0,
         )
 
         self._last_scale = scale

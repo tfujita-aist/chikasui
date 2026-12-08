@@ -1,3 +1,6 @@
+import numpy as np
+import pytest
+
 from chikasui.gui.widgets.color_scale_preview import (
     ColorScalePreview,
 )
@@ -86,3 +89,65 @@ def test_preview_can_be_cleared(
     preview.clear_preview("Invalid scale")
 
     assert preview._last_scale is None
+
+
+def test_logarithmic_preview_uses_decade_ticks_only(
+    qtbot,
+):
+    preview = ColorScalePreview()
+    qtbot.addWidget(preview)
+
+    scale = CustomColorScale.create(
+        name="Single decade",
+        axis_scale=AxisScale.LOGARITHMIC,
+        intervals=[
+            ColorInterval(
+                minimum=0.1,
+                minimum_color="blue",
+                maximum=1.0,
+                maximum_color="red",
+            ),
+        ],
+    )
+
+    preview.show_scale(scale)
+    preview.figure.canvas.draw()
+
+    visible_ticks = [
+        tick
+        for tick in (preview.axes.get_xticks(minor=False))
+        if (scale.minimum <= tick <= scale.maximum)
+    ]
+
+    assert visible_ticks == pytest.approx([0.1, 1.0])
+
+    assert np.asarray(preview.axes.get_xticks(minor=True)).size == 0
+
+
+def test_logarithmic_preview_shows_each_decade(
+    qtbot,
+):
+    preview = ColorScalePreview()
+    qtbot.addWidget(preview)
+
+    scale = make_logarithmic_scale()
+    preview.show_scale(scale)
+    preview.figure.canvas.draw()
+
+    visible_ticks = [
+        tick
+        for tick in (preview.axes.get_xticks(minor=False))
+        if (scale.minimum <= tick <= scale.maximum)
+    ]
+
+    assert visible_ticks == pytest.approx(
+        [
+            1.0e-6,
+            1.0e-5,
+            1.0e-4,
+            1.0e-3,
+            1.0e-2,
+            1.0e-1,
+            1.0,
+        ]
+    )

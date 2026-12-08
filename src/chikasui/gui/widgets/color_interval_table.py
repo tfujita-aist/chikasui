@@ -14,6 +14,8 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QHeaderView,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
 )
@@ -215,22 +217,14 @@ class ColorIntervalTable(QTableWidget):
         self.setSelectionBehavior(QAbstractItemView.SelectItems)
         self.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.setAlternatingRowColors(True)
+        self.setMinimumHeight(120)
+        self.setSizePolicy(
+            QSizePolicy.Expanding,
+            QSizePolicy.Expanding,
+        )
 
         horizontal_header = self.horizontalHeader()
-        horizontal_header.setStretchLastSection(True)
-
-        self.setColumnWidth(
-            COLUMN_MINIMUM,
-            130,
-        )
-        self.setColumnWidth(
-            COLUMN_MINIMUM_COLOR,
-            150,
-        )
-        self.setColumnWidth(
-            COLUMN_MAXIMUM,
-            130,
-        )
+        horizontal_header.setSectionResizeMode(QHeaderView.Stretch)
 
         self.itemChanged.connect(self._on_item_changed)
         self.cellDoubleClicked.connect(self._on_cell_double_clicked)

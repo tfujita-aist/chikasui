@@ -60,7 +60,8 @@ class ColorScaleManagerDialog(QDialog):
         super().__init__(parent)
 
         self.setWindowTitle("Custom Color Scale Library")
-        self.resize(820, 520)
+        self.resize(960, 640)
+        self.setMinimumSize(820, 540)
 
         self.settings = QSettings(
             "Chikasui",
@@ -143,6 +144,7 @@ class ColorScaleManagerDialog(QDialog):
             0,
             0,
         )
+        editor_layout.setSpacing(8)
 
         editor_layout.addWidget(QLabel("Scale properties"))
 
@@ -179,7 +181,15 @@ class ColorScaleManagerDialog(QDialog):
             stretch=1,
         )
 
-        interval_button_row = QHBoxLayout()
+        interval_button_container = QWidget()
+        interval_button_row = QHBoxLayout(interval_button_container)
+        interval_button_row.setContentsMargins(
+            0,
+            8,
+            0,
+            0,
+        )
+        interval_button_row.setSpacing(8)
 
         self.add_interval_button = QPushButton("Add Interval")
         self.delete_interval_button = QPushButton("Delete Interval")
@@ -190,11 +200,14 @@ class ColorScaleManagerDialog(QDialog):
         interval_button_row.addWidget(self.paste_intervals_button)
         interval_button_row.addStretch(1)
 
-        editor_layout.addLayout(interval_button_row)
+        editor_layout.addWidget(interval_button_container)
 
         editor_layout.addWidget(QLabel("Preview"))
         self.color_scale_preview = ColorScalePreview()
-        editor_layout.addWidget(self.color_scale_preview)
+        editor_layout.addWidget(
+            self.color_scale_preview,
+            stretch=0,
+        )
 
         self.apply_properties_button = QPushButton("Apply Properties")
         editor_layout.addWidget(self.apply_properties_button)
@@ -435,43 +448,29 @@ class ColorScaleManagerDialog(QDialog):
         if self._updating_editor:
             return
 
-        axis_scale = (
-            self._current_axis_scale()
-        )
+        axis_scale = self._current_axis_scale()
 
         if axis_scale is None:
-            self.color_scale_preview.clear_preview(
-                "Invalid value axis"
-            )
+            self.color_scale_preview.clear_preview("Invalid value axis")
             return
 
         try:
-            intervals = (
-                self.interval_table.intervals(
-                    axis_scale=axis_scale
-                )
-            )
+            intervals = self.interval_table.intervals(axis_scale=axis_scale)
 
-            preview_scale = (
-                CustomColorScale.create(
-                    name="Preview",
-                    axis_scale=axis_scale,
-                    intervals=intervals,
-                )
+            preview_scale = CustomColorScale.create(
+                name="Preview",
+                axis_scale=axis_scale,
+                intervals=intervals,
             )
         except (
             ColorIntervalTableError,
             ColorScaleValidationError,
             ValueError,
         ) as exc:
-            self.color_scale_preview.clear_preview(
-                str(exc)
-            )
+            self.color_scale_preview.clear_preview(str(exc))
             return
 
-        self.color_scale_preview.show_scale(
-            preview_scale
-        )
+        self.color_scale_preview.show_scale(preview_scale)
 
     def _default_scale(
         self,
