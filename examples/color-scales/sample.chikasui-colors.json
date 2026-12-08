@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "scales": [
+    {
+      "id": "4894b0ca-b533-47a5-bb82-e401f3e20c86",
+      "name": "Sample",
+      "axis_scale": "logarithmic",
+      "intervals": [
+        {
+          "minimum": 0.001,
+          "minimum_color": "#0000ff",
+          "maximum": 0.01,
+          "maximum_color": "#0000ff"
+        },
+        {
+          "minimum": 0.01,
+          "minimum_color": "#0000ff",
+          "maximum": 0.1,
+          "maximum_color": "#00ffff"
+        },
+        {
+          "minimum": 0.1,
+          "minimum_color": "#ffff00",
+          "maximum": 1.0,
+          "maximum_color": "#ff0000"
+        },
+        {
+          "minimum": 1.0,
+          "minimum_color": "#ff0000",
+          "maximum": 10.0,
+          "maximum_color": "#ff0000"
+        }
+      ]
+    }
+  ]
+}
