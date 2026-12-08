@@ -69,6 +69,18 @@ BUILTIN_COLORMAP_PREFIX = "builtin:"
 CUSTOM_COLORMAP_PREFIX = "custom:"
 DEFAULT_COLORMAP_NAME = "viridis"
 
+DEFAULT_REVERSE_COLORMAP = False
+DEFAULT_LOGARITHMIC = False
+DEFAULT_AUTO_RANGE = True
+DEFAULT_MINIMUM = 0.0
+DEFAULT_MAXIMUM = 1.0
+DEFAULT_TICK_INTERVAL = 0.1
+DEFAULT_FILL_OPACITY = 100
+DEFAULT_SHOW_CONTOURS = True
+DEFAULT_CONTOUR_OPACITY = 75
+DEFAULT_MASK_NO_DATA = True
+DEFAULT_NO_DATA_VALUE = -999.0
+
 SETTINGS_LIBRARY_PATH = "display/colorScaleLibraryPath"
 SETTINGS_COLORMAP_KEY = "display/colormapKey"
 SETTINGS_REVERSE_COLORMAP = "display/reverseColormap"
@@ -94,7 +106,7 @@ class MainWindow(QMainWindow):
         self.current_array: np.ndarray | None = None
         self.color_scale_library = ColorScaleLibrary()
         self._active_custom_scale_id: str | None = None
-        self._builtin_auto_range = True
+        self._builtin_auto_range = DEFAULT_AUTO_RANGE
         self._color_scale = ColorScaleSettings()
         self._updating_color_controls = False
         self.process = QProcess(self)
@@ -578,46 +590,46 @@ class MainWindow(QMainWindow):
         self.log_check.toggled.connect(self._commit_log_scale)
 
         self.auto_range_check = QCheckBox("Automatic")
-        self.auto_range_check.setChecked(True)
+        self.auto_range_check.setChecked(DEFAULT_AUTO_RANGE)
         self.auto_range_check.toggled.connect(self._commit_auto_range)
 
         self.minimum_spin = self._create_value_spinbox()
-        self.minimum_spin.setValue(0.0)
+        self.minimum_spin.setValue(DEFAULT_MINIMUM)
         self.minimum_spin.editingFinished.connect(self._commit_color_range)
 
         self.maximum_spin = self._create_value_spinbox()
-        self.maximum_spin.setValue(1.0)
+        self.maximum_spin.setValue(DEFAULT_MAXIMUM)
         self.maximum_spin.editingFinished.connect(self._commit_color_range)
 
         self.tick_interval_spin = self._create_value_spinbox()
         self.tick_interval_spin.setMinimum(0.0)
-        self.tick_interval_spin.setValue(0.1)
+        self.tick_interval_spin.setValue(DEFAULT_TICK_INTERVAL)
         self.tick_interval_spin.editingFinished.connect(self._commit_tick_interval)
 
         self.contour_check = QCheckBox("Show contours")
-        self.contour_check.setChecked(True)
+        self.contour_check.setChecked(DEFAULT_SHOW_CONTOURS)
         self.contour_check.toggled.connect(self.refresh_view)
 
         self.fill_opacity_spin = QSpinBox()
         self.fill_opacity_spin.setRange(0, 100)
         self.fill_opacity_spin.setSuffix(" %")
-        self.fill_opacity_spin.setValue(100)
+        self.fill_opacity_spin.setValue(DEFAULT_FILL_OPACITY)
         self.fill_opacity_spin.valueChanged.connect(self.refresh_view)
 
         self.contour_opacity_spin = QSpinBox()
         self.contour_opacity_spin.setRange(0, 100)
         self.contour_opacity_spin.setSuffix(" %")
-        self.contour_opacity_spin.setValue(75)
+        self.contour_opacity_spin.setValue(DEFAULT_CONTOUR_OPACITY)
         self.contour_opacity_spin.valueChanged.connect(self.refresh_view)
 
         self.mask_value_check = QCheckBox("Mask specified value")
-        self.mask_value_check.setChecked(True)
+        self.mask_value_check.setChecked(DEFAULT_MASK_NO_DATA)
         self.mask_value_check.toggled.connect(self.refresh_view)
 
         self.mask_value_spin = ScientificDoubleSpinBox()
         self.mask_value_spin.setDecimals(6)
         self.mask_value_spin.setRange(-1.0e30, 1.0e30)
-        self.mask_value_spin.setValue(-999.0)
+        self.mask_value_spin.setValue(DEFAULT_NO_DATA_VALUE)
         self.mask_value_spin.valueChanged.connect(self.refresh_view)
 
         self.export_button = QPushButton("Export current layer to CSV")
@@ -690,6 +702,13 @@ class MainWindow(QMainWindow):
         reset_layout_action.triggered.connect(self.reset_window_layout)
         self.view_menu.addAction(reset_layout_action)
 
+        self.reset_display_action = QAction(
+            "Reset Display Settings",
+            self,
+        )
+        self.reset_display_action.triggered.connect(self.reset_display_settings)
+        self.view_menu.addAction(self.reset_display_action)
+
     def _restore_window_state(self):
         geometry = self.settings.value("windowGeometry")
         state = self.settings.value("windowState")
@@ -712,66 +731,66 @@ class MainWindow(QMainWindow):
 
             logarithmic = self._setting_as_bool(
                 self.settings.value(SETTINGS_LOGARITHMIC),
-                default=False,
+                default=DEFAULT_LOGARITHMIC,
             )
             auto_range = self._setting_as_bool(
                 self.settings.value(SETTINGS_AUTO_RANGE),
-                default=True,
+                default=DEFAULT_AUTO_RANGE,
             )
             reverse = self._setting_as_bool(
                 self.settings.value(SETTINGS_REVERSE_COLORMAP),
-                default=False,
+                default=DEFAULT_REVERSE_COLORMAP,
             )
             show_contours = self._setting_as_bool(
                 self.settings.value(SETTINGS_SHOW_CONTOURS),
-                default=True,
+                default=DEFAULT_SHOW_CONTOURS,
             )
             mask_no_data = self._setting_as_bool(
                 self.settings.value(SETTINGS_MASK_NO_DATA),
-                default=True,
+                default=DEFAULT_MASK_NO_DATA,
             )
 
             minimum = self._setting_as_float(
                 self.settings.value(SETTINGS_MINIMUM),
-                default=0.0,
+                default=DEFAULT_MINIMUM,
             )
             maximum = self._setting_as_float(
                 self.settings.value(SETTINGS_MAXIMUM),
-                default=1.0,
+                default=DEFAULT_MAXIMUM,
             )
             tick_interval = self._setting_as_float(
                 self.settings.value(SETTINGS_TICK_INTERVAL),
-                default=0.1,
+                default=DEFAULT_TICK_INTERVAL,
             )
             no_data_value = self._setting_as_float(
                 self.settings.value(SETTINGS_NO_DATA_VALUE),
-                default=-999.0,
+                default=DEFAULT_NO_DATA_VALUE,
             )
 
             fill_opacity = self._setting_as_int(
                 self.settings.value(SETTINGS_FILL_OPACITY),
-                default=100,
+                default=DEFAULT_FILL_OPACITY,
                 minimum=0,
                 maximum=100,
             )
             contour_opacity = self._setting_as_int(
                 self.settings.value(SETTINGS_CONTOUR_OPACITY),
-                default=75,
+                default=DEFAULT_CONTOUR_OPACITY,
                 minimum=0,
                 maximum=100,
             )
 
             # Invalid stored manual limits must not prevent startup.
             if maximum <= minimum:
-                minimum = 0.0
-                maximum = 1.0
-                auto_range = True
+                minimum = DEFAULT_MINIMUM
+                maximum = DEFAULT_MAXIMUM
+                auto_range = DEFAULT_AUTO_RANGE
 
             if logarithmic and minimum <= 0.0:
                 logarithmic = False
 
             if tick_interval <= 0.0:
-                tick_interval = 0.1
+                tick_interval = DEFAULT_TICK_INTERVAL
 
             self._set_checkbox_value(
                 self.reverse_colormap_check,
@@ -958,6 +977,114 @@ class MainWindow(QMainWindow):
             "Window layout reset.",
             3000,
         )
+
+    def reset_display_settings(
+        self,
+    ) -> None:
+        """Reset display controls while preserving files and layout."""
+        answer = QMessageBox.question(
+            self,
+            "Reset display settings",
+            (
+                "Reset all display settings to their "
+                "default values?\n\n"
+                "The current result file, color-scale "
+                "library, and window layout will be preserved."
+            ),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+
+        if answer != QMessageBox.Yes:
+            return
+
+        self._apply_default_display_settings()
+        self._save_display_state()
+
+        self.statusBar().showMessage(
+            "Display settings reset.",
+            5000,
+        )
+
+        self.refresh_view()
+
+    def _apply_default_display_settings(
+        self,
+    ) -> None:
+        """Apply the default display controls without changing layout."""
+        self._updating_color_controls = True
+
+        try:
+            # Keep the loaded library, but return the active selection
+            # to the default built-in colormap.
+            default_key = f"{BUILTIN_COLORMAP_PREFIX}{DEFAULT_COLORMAP_NAME}"
+            default_index = self.colormap_combo.findData(default_key)
+
+            if default_index >= 0:
+                signals_were_blocked = self.colormap_combo.blockSignals(True)
+                self.colormap_combo.setCurrentIndex(default_index)
+                self.colormap_combo.blockSignals(signals_were_blocked)
+
+            self._active_custom_scale_id = None
+
+            self.log_check.setEnabled(True)
+            self.auto_range_check.setEnabled(True)
+
+            self._set_checkbox_value(
+                self.reverse_colormap_check,
+                False,
+            )
+            self._set_checkbox_value(
+                self.log_check,
+                DEFAULT_LOGARITHMIC,
+            )
+            self._set_checkbox_value(
+                self.auto_range_check,
+                DEFAULT_AUTO_RANGE,
+            )
+            self._set_checkbox_value(
+                self.contour_check,
+                DEFAULT_SHOW_CONTOURS,
+            )
+            self._set_checkbox_value(
+                self.mask_value_check,
+                DEFAULT_MASK_NO_DATA,
+            )
+
+            self._set_spinbox_value(
+                self.minimum_spin,
+                DEFAULT_MINIMUM,
+            )
+            self._set_spinbox_value(
+                self.maximum_spin,
+                DEFAULT_MAXIMUM,
+            )
+            self._set_spinbox_value(
+                self.tick_interval_spin,
+                DEFAULT_TICK_INTERVAL,
+            )
+            self._set_spinbox_value(
+                self.mask_value_spin,
+                DEFAULT_NO_DATA_VALUE,
+            )
+
+            signals_were_blocked = self.fill_opacity_spin.blockSignals(True)
+            self.fill_opacity_spin.setValue(DEFAULT_FILL_OPACITY)
+            self.fill_opacity_spin.blockSignals(signals_were_blocked)
+
+            signals_were_blocked = self.contour_opacity_spin.blockSignals(True)
+            self.contour_opacity_spin.setValue(DEFAULT_CONTOUR_OPACITY)
+            self.contour_opacity_spin.blockSignals(signals_were_blocked)
+
+            self._color_scale.minimum = DEFAULT_MINIMUM
+            self._color_scale.maximum = DEFAULT_MAXIMUM
+            self._color_scale.tick_interval = DEFAULT_TICK_INTERVAL
+            self._color_scale.logarithmic = DEFAULT_LOGARITHMIC
+            self._builtin_auto_range = DEFAULT_AUTO_RANGE
+        finally:
+            self._updating_color_controls = False
+
+        self._update_color_range_controls()
 
     def closeEvent(self, event) -> None:
         self._save_display_state()
