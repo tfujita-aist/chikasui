@@ -481,6 +481,7 @@ def test_clear_model_grid(
     qtbot.addWidget(window)
 
     window.model_grid = make_grid()
+    window.original_model_grid = window.model_grid
     window.model_grid_path = tmp_path / "model.nam"
     window.model_grid_model_name = "gwf_model"
     window.clear_grid_action.setEnabled(True)
@@ -496,6 +497,8 @@ def test_clear_model_grid(
     window.clear_model_grid()
 
     assert window.model_grid is None
+    assert window.original_model_grid is None
+    assert not (window.georeference_grid_action.isEnabled())
     assert window.model_grid_path is None
     assert window.model_grid_model_name is None
     assert not (window.clear_grid_action.isEnabled())
@@ -583,3 +586,45 @@ def test_refresh_view_passes_no_grid_by_default(
     _args, kwargs = show_array_calls[0]
 
     assert kwargs["grid"] is None
+
+
+def test_apply_georeferenced_grid(
+    qtbot,
+    monkeypatch,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    original = make_grid()
+    updated = original.with_spatial_reference(
+        xorigin=50000.0,
+        yorigin=25000.0,
+        angrot=12.5,
+        crs="EPSG:6677",
+    )
+
+    window.model_grid = original
+    window.original_model_grid = original
+    window.result = FakeArrayResult(np.zeros((1, 2, 3)))
+    window.time_combo.clear()
+    window.time_combo.addItem(
+        "0",
+        0.0,
+    )
+
+    refresh_calls = []
+
+    monkeypatch.setattr(
+        window,
+        "refresh_view",
+        lambda: refresh_calls.append(True),
+    )
+
+    window._apply_georeferenced_grid(updated)
+
+    assert window.model_grid is updated
+    assert window.original_model_grid is original
+    assert window.grid_crs_label.text() == "EPSG:6677"
+    assert window.grid_origin_label.text() == "X=50000, Y=25000"
+    assert window.grid_rotation_label.text() == "12.5°"
+    assert refresh_calls == [True]

@@ -252,17 +252,98 @@ def test_load_model_grid_uses_classic_loader(
     )
 
     source = FakeStructuredGrid()
+    received = {}
+
+    def fake_loader(
+        path,
+        *,
+        version,
+    ):
+        received["path"] = path
+        received["version"] = version
+        return source
 
     monkeypatch.setattr(
         grid_reader,
         "_load_classic_model_grid",
-        lambda path: source,
+        fake_loader,
     )
 
     grid = load_model_grid(name_file)
 
     assert grid.nrow == 2
     assert grid.ncol == 3
+    assert received["path"] == name_file
+    assert received["version"] == "mf2005"
+
+
+def test_load_model_grid_uses_mfnwt_for_mfn_file(
+    tmp_path,
+    monkeypatch,
+):
+    name_file = tmp_path / "model.mfn"
+    name_file.write_text(
+        "",
+        encoding="utf-8",
+    )
+
+    source = FakeStructuredGrid()
+    received = {}
+
+    def fake_loader(
+        path,
+        *,
+        version,
+    ):
+        received["path"] = path
+        received["version"] = version
+        return source
+
+    monkeypatch.setattr(
+        grid_reader,
+        "_load_classic_model_grid",
+        fake_loader,
+    )
+
+    grid = load_model_grid(name_file)
+
+    assert grid.nrow == 2
+    assert grid.ncol == 3
+    assert received["path"] == name_file
+    assert received["version"] == "mfnwt"
+
+
+def test_load_model_grid_accepts_uppercase_mfn(
+    tmp_path,
+    monkeypatch,
+):
+    name_file = tmp_path / "MODEL.MFN"
+    name_file.write_text(
+        "",
+        encoding="utf-8",
+    )
+
+    source = FakeStructuredGrid()
+    received = {}
+
+    def fake_loader(
+        path,
+        *,
+        version,
+    ):
+        received["path"] = path
+        received["version"] = version
+        return source
+
+    monkeypatch.setattr(
+        grid_reader,
+        "_load_classic_model_grid",
+        fake_loader,
+    )
+
+    load_model_grid(name_file)
+
+    assert received["version"] == "mfnwt"
 
 
 def test_load_model_grid_uses_mf6_loader(
@@ -303,10 +384,18 @@ def test_load_model_grid_uses_mf6_loader(
     assert received["model_name"] == "gwf_model"
 
 
+@pytest.mark.parametrize(
+    "file_name",
+    [
+        "model.nam",
+        "model.mfn",
+    ],
+)
 def test_classic_model_rejects_model_name(
     tmp_path,
+    file_name,
 ):
-    name_file = tmp_path / "model.nam"
+    name_file = tmp_path / file_name
     name_file.write_text(
         "",
         encoding="utf-8",

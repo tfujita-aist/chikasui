@@ -30,6 +30,9 @@ from chikasui.core.models import GridDefinition
 from chikasui.gui.dialogs.color_scale_manager import (
     ColorScaleManagerDialog,
 )
+from chikasui.gui.dialogs.grid_georeference import (
+    GridGeoreferenceDialog,
+)
 from chikasui.gui.map_canvas import MapCanvas
 from chikasui.gui.scientific_spinbox import ScientificDoubleSpinBox
 from chikasui.readers.detect import open_result
@@ -112,6 +115,7 @@ class MainWindow(QMainWindow):
         self.result = None
         self.current_array: np.ndarray | None = None
         self.model_grid: GridDefinition | None = None
+        self.original_model_grid: GridDefinition | None = None
         self.model_grid_path: Path | None = None
         self.model_grid_model_name: str | None = None
         self.color_scale_library = ColorScaleLibrary()
@@ -718,6 +722,13 @@ class MainWindow(QMainWindow):
         )
         self.open_grid_action.triggered.connect(self.open_model_grid)
         self.main_toolbar.addAction(self.open_grid_action)
+        self.georeference_grid_action = QAction(
+            "Georeference Grid...",
+            self,
+        )
+        self.georeference_grid_action.setEnabled(False)
+        self.georeference_grid_action.triggered.connect(self.open_grid_georeference)
+        self.main_toolbar.addAction(self.georeference_grid_action)
         self.clear_grid_action = QAction(
             "Clear Model Grid",
             self,
@@ -1207,7 +1218,15 @@ class MainWindow(QMainWindow):
             self,
             "Open MODFLOW model grid",
             "",
-            ("MODFLOW name files (*.nam *.NAM);;All files (*)"),
+            (
+                "MODFLOW model definition files "
+                "(*.nam *.NAM *.mfn *.MFN);;"
+                "MODFLOW-2005 name files "
+                "(*.nam *.NAM);;"
+                "MODFLOW-NWT name files "
+                "(*.mfn *.MFN);;"
+                "All files (*)"
+            ),
         )
 
         if not path:
@@ -1252,15 +1271,54 @@ class MainWindow(QMainWindow):
             return
 
         self.model_grid = grid
+        self.original_model_grid = grid
         self.model_grid_path = file_path.resolve()
         self.model_grid_model_name = model_name
 
+        self.georeference_grid_action.setEnabled(True)
         self.clear_grid_action.setEnabled(True)
         self._update_grid_labels()
         self.refresh_view()
 
         self.statusBar().showMessage(
             (f"Loaded model grid: {self.model_grid_path.name}"),
+            5000,
+        )
+
+    def open_grid_georeference(
+        self,
+    ) -> None:
+        """Open the georeference editor for the active grid."""
+        if self.model_grid is None or self.original_model_grid is None:
+            QMessageBox.information(
+                self,
+                "No model grid",
+                ("Open a model grid before editing its georeference."),
+            )
+            return
+
+        dialog = GridGeoreferenceDialog(
+            parent=self,
+            grid=self.model_grid,
+            original_grid=(self.original_model_grid),
+        )
+        dialog.grid_applied.connect(self._apply_georeferenced_grid)
+        dialog.exec()
+
+    def _apply_georeferenced_grid(
+        self,
+        grid: GridDefinition,
+    ) -> None:
+        """Apply an edited grid and refresh Properties and the map."""
+        if not self._grid_matches_current_result(grid):
+            return
+
+        self.model_grid = grid
+        self._update_grid_labels()
+        self.refresh_view()
+
+        self.statusBar().showMessage(
+            "Model grid georeference updated.",
             5000,
         )
 
@@ -1399,9 +1457,11 @@ class MainWindow(QMainWindow):
     def clear_model_grid(self) -> None:
         """Remove the active model grid and use row/column axes."""
         self.model_grid = None
+        self.original_model_grid = None
         self.model_grid_path = None
         self.model_grid_model_name = None
 
+        self.georeference_grid_action.setEnabled(False)
         self.clear_grid_action.setEnabled(False)
         self._update_grid_labels()
         self.refresh_view()

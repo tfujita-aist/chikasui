@@ -52,7 +52,10 @@ def load_model_grid(
         if model_name is not None:
             raise ModelSelectionError("model_name can only be used with a MODFLOW 6 simulation.")
 
-        model_grid = _load_classic_model_grid(file_path)
+        model_grid = _load_classic_model_grid(
+            file_path,
+            version=_classic_model_version(file_path),
+        )
 
     return grid_definition_from_flopy(
         model_grid,
@@ -63,8 +66,20 @@ def load_model_grid(
     )
 
 
+def _classic_model_version(
+    name_file: Path,
+) -> str:
+    """Infer the classic MODFLOW version from the name-file suffix."""
+    if name_file.suffix.casefold() == ".mfn":
+        return "mfnwt"
+
+    return "mf2005"
+
+
 def _load_classic_model_grid(
     name_file: Path,
+    *,
+    version: str,
 ):
     """Load a classic MODFLOW structured model grid."""
     try:
@@ -73,13 +88,14 @@ def _load_classic_model_grid(
         model = Modflow.load(
             name_file.name,
             model_ws=str(name_file.parent),
+            version=version,
             load_only=["DIS", "BAS6"],
             check=False,
             forgive=False,
             verbose=False,
         )
     except Exception as exc:
-        raise GridLoadError(f"Could not load MODFLOW model from {name_file}: {exc}") from exc
+        raise GridLoadError(f"Could not load {version} model from {name_file}: {exc}") from exc
 
     if model is None:
         raise GridLoadError(f"FloPy did not return a MODFLOW model for {name_file}.")

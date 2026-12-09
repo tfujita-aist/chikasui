@@ -320,3 +320,61 @@ def test_grid_rejects_mismatched_array_shape():
         match="does not match model grid",
     ):
         grid.validate_array_shape(np.zeros((3, 2)))
+
+
+def test_with_spatial_reference_returns_updated_copy():
+    original = make_grid(
+        xorigin=0.0,
+        yorigin=0.0,
+        angrot=0.0,
+        crs=None,
+    )
+
+    updated = original.with_spatial_reference(
+        xorigin=50000.0,
+        yorigin=25000.0,
+        angrot=12.5,
+        crs="EPSG:6677",
+    )
+
+    assert updated is not original
+
+    assert updated.xorigin == pytest.approx(50000.0)
+    assert updated.yorigin == pytest.approx(25000.0)
+    assert updated.angrot == pytest.approx(12.5)
+    assert updated.crs == "EPSG:6677"
+
+    assert original.xorigin == pytest.approx(0.0)
+    assert original.yorigin == pytest.approx(0.0)
+    assert original.angrot == pytest.approx(0.0)
+    assert original.crs is None
+
+    assert np.array_equal(
+        updated.delr,
+        original.delr,
+    )
+    assert np.array_equal(
+        updated.delc,
+        original.delc,
+    )
+    assert np.array_equal(
+        updated.top,
+        original.top,
+    )
+    assert np.array_equal(
+        updated.botm,
+        original.botm,
+    )
+
+
+def test_with_spatial_reference_normalizes_blank_crs():
+    original = make_grid(crs="EPSG:6677")
+
+    updated = original.with_spatial_reference(
+        xorigin=original.xorigin,
+        yorigin=original.yorigin,
+        angrot=original.angrot,
+        crs="   ",
+    )
+
+    assert updated.crs is None

@@ -259,6 +259,35 @@ class GridDefinition:
                 f"received {array.shape}."
             )
 
+    def with_spatial_reference(
+        self,
+        *,
+        xorigin: float,
+        yorigin: float,
+        angrot: float,
+        crs: str | None,
+    ) -> GridDefinition:
+        """Return a copy with updated spatial-reference values."""
+        normalized_crs = crs.strip() if crs is not None else None
+
+        if normalized_crs == "":
+            normalized_crs = None
+
+        return GridDefinition(
+            nlay=self.nlay,
+            nrow=self.nrow,
+            ncol=self.ncol,
+            delr=self.delr.copy(),
+            delc=self.delc.copy(),
+            top=self.top.copy(),
+            botm=self.botm.copy(),
+            idomain=(None if self.idomain is None else self.idomain.copy()),
+            xorigin=xorigin,
+            yorigin=yorigin,
+            angrot=angrot,
+            crs=normalized_crs,
+        )
+
     def local_to_world(
         self,
         x: float | np.ndarray,
