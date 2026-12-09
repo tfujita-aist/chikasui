@@ -1,15 +1,70 @@
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from PySide6.QtCore import QProcess
+from PySide6.QtWidgets import QMessageBox
 
+from chikasui.core.models import GridDefinition
 from chikasui.gui.main_window import MainWindow
 from chikasui.readers.modpath import (
     EndpointResult,
     PathlineResult,
 )
+
+
+def make_grid(
+    *,
+    nrow: int = 2,
+    ncol: int = 3,
+) -> GridDefinition:
+    return GridDefinition(
+        nlay=1,
+        nrow=nrow,
+        ncol=ncol,
+        delr=np.full(
+            ncol,
+            10.0,
+            dtype=float,
+        ),
+        delc=np.full(
+            nrow,
+            10.0,
+            dtype=float,
+        ),
+        top=np.zeros(
+            (nrow, ncol),
+            dtype=float,
+        ),
+        botm=np.zeros(
+            (1, nrow, ncol),
+            dtype=float,
+        ),
+        xorigin=100.0,
+        yorigin=200.0,
+        angrot=15.0,
+        crs="EPSG:6677",
+    )
+
+
+class FakeArrayResult:
+    def __init__(
+        self,
+        array: np.ndarray,
+    ) -> None:
+        self.array = np.asarray(
+            array,
+            dtype=float,
+        )
+        self.metadata = SimpleNamespace(label="Test result")
+
+    def get_array(
+        self,
+        _time: float,
+    ) -> np.ndarray:
+        return self.array
 
 
 def test_invalid_manual_range_is_restored(
@@ -336,3 +391,195 @@ def test_stop_external_terminates_running_process(
 
     assert window.run_action.isEnabled()
     assert not window.stop_action.isEnabled()
+
+
+def test_grid_matches_current_result(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    window.result = FakeArrayResult(np.zeros((1, 2, 3)))
+    window.time_combo.addItem(
+        "0",
+        0.0,
+    )
+
+    assert window._grid_matches_current_result(make_grid())
+
+
+def test_grid_rejects_mismatched_result_shape(
+    qtbot,
+    monkeypatch,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    window.result = FakeArrayResult(np.zeros((1, 4, 5)))
+    window.time_combo.addItem(
+        "0",
+        0.0,
+    )
+
+    warnings = []
+
+    monkeypatch.setattr(
+        "chikasui.gui.main_window.QMessageBox.warning",
+        lambda *args, **kwargs: warnings.append(args) or QMessageBox.Ok,
+    )
+
+    assert not window._grid_matches_current_result(make_grid())
+    assert len(warnings) == 1
+
+
+def test_grid_labels_show_loaded_grid(
+    qtbot,
+    tmp_path,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    grid_path = tmp_path / "model.nam"
+    window.model_grid = make_grid()
+    window.model_grid_path = grid_path
+    window.model_grid_model_name = "gwf_model"
+
+    window._update_grid_labels()
+
+    assert window.grid_file_label.text() == (f"{grid_path}\nModel: gwf_model")
+    assert window.grid_shape_label.text() == ("1 layer(s), 2 row(s), 3 column(s)")
+    assert window.grid_crs_label.text() == "EPSG:6677"
+    assert window.grid_origin_label.text() == "X=100, Y=200"
+    assert window.grid_rotation_label.text() == "15°"
+
+
+def test_grid_labels_show_empty_state(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    window.model_grid = None
+    window.model_grid_path = None
+    window.model_grid_model_name = None
+
+    window._update_grid_labels()
+
+    assert window.grid_file_label.text() == "None"
+    assert window.grid_shape_label.text() == "—"
+    assert window.grid_crs_label.text() == "—"
+    assert window.grid_origin_label.text() == "—"
+    assert window.grid_rotation_label.text() == "—"
+
+
+def test_clear_model_grid(
+    qtbot,
+    tmp_path,
+    monkeypatch,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    window.model_grid = make_grid()
+    window.model_grid_path = tmp_path / "model.nam"
+    window.model_grid_model_name = "gwf_model"
+    window.clear_grid_action.setEnabled(True)
+
+    refresh_calls = []
+
+    monkeypatch.setattr(
+        window,
+        "refresh_view",
+        lambda: refresh_calls.append(True),
+    )
+
+    window.clear_model_grid()
+
+    assert window.model_grid is None
+    assert window.model_grid_path is None
+    assert window.model_grid_model_name is None
+    assert not (window.clear_grid_action.isEnabled())
+    assert window.grid_file_label.text() == "None"
+    assert refresh_calls == [True]
+
+
+def test_refresh_view_passes_model_grid(
+    qtbot,
+    monkeypatch,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    grid = make_grid()
+    window.model_grid = grid
+    window.result = FakeArrayResult(
+        np.arange(
+            6,
+            dtype=float,
+        ).reshape(1, 2, 3)
+    )
+
+    window.time_combo.clear()
+    window.time_combo.addItem(
+        "0",
+        0.0,
+    )
+    window.layer_spin.setMaximum(1)
+    window.layer_spin.setValue(1)
+
+    show_array_calls = []
+
+    monkeypatch.setattr(
+        window.canvas,
+        "show_array",
+        lambda *args, **kwargs: show_array_calls.append((args, kwargs)),
+    )
+
+    window.refresh_view()
+
+    assert len(show_array_calls) == 1
+
+    _args, kwargs = show_array_calls[0]
+
+    assert kwargs["grid"] is grid
+    assert kwargs["title"].startswith("Test result")
+
+
+def test_refresh_view_passes_no_grid_by_default(
+    qtbot,
+    monkeypatch,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    window.model_grid = None
+    window.result = FakeArrayResult(
+        np.arange(
+            6,
+            dtype=float,
+        ).reshape(1, 2, 3)
+    )
+
+    window.time_combo.clear()
+    window.time_combo.addItem(
+        "0",
+        0.0,
+    )
+    window.layer_spin.setMaximum(1)
+    window.layer_spin.setValue(1)
+
+    show_array_calls = []
+
+    monkeypatch.setattr(
+        window.canvas,
+        "show_array",
+        lambda *args, **kwargs: show_array_calls.append((args, kwargs)),
+    )
+
+    window.refresh_view()
+
+    assert len(show_array_calls) == 1
+
+    _args, kwargs = show_array_calls[0]
+
+    assert kwargs["grid"] is None

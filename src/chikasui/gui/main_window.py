@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -25,12 +26,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from chikasui.core.models import GridDefinition
 from chikasui.gui.dialogs.color_scale_manager import (
     ColorScaleManagerDialog,
 )
 from chikasui.gui.map_canvas import MapCanvas
 from chikasui.gui.scientific_spinbox import ScientificDoubleSpinBox
 from chikasui.readers.detect import open_result
+from chikasui.readers.grid import (
+    GridLoadError,
+    ModelSelectionError,
+    load_model_grid,
+)
 from chikasui.readers.modpath import (
     EndpointResult,
     PathlineResult,
@@ -104,6 +111,9 @@ class MainWindow(QMainWindow):
         self.settings = QSettings("Chikasui", "Chikasui")
         self.result = None
         self.current_array: np.ndarray | None = None
+        self.model_grid: GridDefinition | None = None
+        self.model_grid_path: Path | None = None
+        self.model_grid_model_name: str | None = None
         self.color_scale_library = ColorScaleLibrary()
         self._active_custom_scale_id: str | None = None
         self._builtin_auto_range = DEFAULT_AUTO_RANGE
@@ -555,6 +565,14 @@ class MainWindow(QMainWindow):
         self.file_label = QLabel("No file open")
         self.file_label.setWordWrap(True)
 
+        self.grid_file_label = QLabel("None")
+        self.grid_file_label.setWordWrap(True)
+        self.grid_file_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.grid_shape_label = QLabel("—")
+        self.grid_crs_label = QLabel("—")
+        self.grid_origin_label = QLabel("—")
+        self.grid_rotation_label = QLabel("—")
+
         self.time_combo = QComboBox()
         self.time_combo.currentIndexChanged.connect(self.refresh_view)
 
@@ -636,6 +654,26 @@ class MainWindow(QMainWindow):
         self.export_button.clicked.connect(self.export_csv)
 
         form.addRow("File", self.file_label)
+        form.addRow(
+            "Grid file",
+            self.grid_file_label,
+        )
+        form.addRow(
+            "Grid shape",
+            self.grid_shape_label,
+        )
+        form.addRow(
+            "CRS",
+            self.grid_crs_label,
+        )
+        form.addRow(
+            "Origin",
+            self.grid_origin_label,
+        )
+        form.addRow(
+            "Rotation",
+            self.grid_rotation_label,
+        )
         form.addRow("Time", self.time_combo)
         form.addRow("Layer", self.layer_spin)
         form.addRow("Colormap", colormap_row)
@@ -674,6 +712,20 @@ class MainWindow(QMainWindow):
         open_action = QAction("Open result", self)
         open_action.triggered.connect(self.open_file)
         self.main_toolbar.addAction(open_action)
+        self.open_grid_action = QAction(
+            "Open Model Grid...",
+            self,
+        )
+        self.open_grid_action.triggered.connect(self.open_model_grid)
+        self.main_toolbar.addAction(self.open_grid_action)
+        self.clear_grid_action = QAction(
+            "Clear Model Grid",
+            self,
+        )
+        self.clear_grid_action.setEnabled(False)
+        self.clear_grid_action.triggered.connect(self.clear_model_grid)
+        self.main_toolbar.addAction(self.clear_grid_action)
+        self.main_toolbar.addSeparator()
         self.run_action = QAction(
             "Run external model",
             self,
@@ -1149,6 +1201,216 @@ class MainWindow(QMainWindow):
             5000,
         )
 
+    def open_model_grid(self) -> None:
+        """Select and load a structured MODFLOW model grid."""
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open MODFLOW model grid",
+            "",
+            ("MODFLOW name files (*.nam *.NAM);;All files (*)"),
+        )
+
+        if not path:
+            return
+
+        file_path = Path(path)
+
+        try:
+            grid = load_model_grid(file_path)
+            model_name = None
+        except ModelSelectionError as exc:
+            if file_path.name.casefold() != "mfsim.nam":
+                self._show_grid_load_error(str(exc))
+                return
+
+            model_name = self._request_mf6_model_name(
+                str(exc),
+            )
+
+            if model_name is None:
+                return
+
+            try:
+                grid = load_model_grid(
+                    file_path,
+                    model_name=model_name,
+                )
+            except (
+                GridLoadError,
+                ValueError,
+            ) as retry_exc:
+                self._show_grid_load_error(str(retry_exc))
+                return
+        except (
+            GridLoadError,
+            ValueError,
+        ) as exc:
+            self._show_grid_load_error(str(exc))
+            return
+
+        if not self._grid_matches_current_result(grid):
+            return
+
+        self.model_grid = grid
+        self.model_grid_path = file_path.resolve()
+        self.model_grid_model_name = model_name
+
+        self.clear_grid_action.setEnabled(True)
+        self._update_grid_labels()
+        self.refresh_view()
+
+        self.statusBar().showMessage(
+            (f"Loaded model grid: {self.model_grid_path.name}"),
+            5000,
+        )
+
+    def _request_mf6_model_name(
+        self,
+        message: str,
+    ) -> str | None:
+        """Request a model name for a multi-model MF6 simulation."""
+        entered_name, accepted = QInputDialog.getText(
+            self,
+            "Select MODFLOW 6 model",
+            (f"{message}\n\nEnter the model name:"),
+        )
+
+        if not accepted:
+            return None
+
+        model_name = entered_name.strip()
+
+        if not model_name:
+            QMessageBox.warning(
+                self,
+                "Model name required",
+                ("A MODFLOW 6 model name is required."),
+            )
+            return None
+
+        return model_name
+
+    def _show_grid_load_error(
+        self,
+        message: str,
+    ) -> None:
+        """Display a model-grid loading error."""
+        QMessageBox.critical(
+            self,
+            "Could not load model grid",
+            message,
+        )
+        self.statusBar().showMessage(
+            "Could not load model grid.",
+            5000,
+        )
+
+    def _grid_matches_current_result(
+        self,
+        grid: GridDefinition,
+    ) -> bool:
+        """Check whether a grid matches the current result array."""
+        if self.result is None:
+            return True
+
+        if isinstance(
+            self.result,
+            (PathlineResult, EndpointResult),
+        ):
+            return True
+
+        if self.time_combo.count() == 0:
+            return True
+
+        try:
+            time = float(self.time_combo.currentData())
+            array = np.asarray(self.result.get_array(time))
+        except (
+            TypeError,
+            ValueError,
+        ) as exc:
+            self._show_grid_load_error(f"Could not inspect the current result array: {exc}")
+            return False
+
+        if array.ndim == 3:
+            result_shape = array.shape[-2:]
+        elif array.ndim == 2:
+            result_shape = array.shape
+        else:
+            self._show_grid_load_error(
+                f"The current result has an unsupported shape: {array.shape}"
+            )
+            return False
+
+        expected_shape = (
+            grid.nrow,
+            grid.ncol,
+        )
+
+        if result_shape != expected_shape:
+            QMessageBox.warning(
+                self,
+                "Grid shape mismatch",
+                (
+                    "The selected model grid does not match "
+                    "the current result array.\n\n"
+                    "Grid rows and columns: "
+                    f"{expected_shape}\n"
+                    "Result rows and columns: "
+                    f"{result_shape}"
+                ),
+            )
+            self.statusBar().showMessage(
+                ("Model grid does not match current result."),
+                5000,
+            )
+            return False
+
+        return True
+
+    def _update_grid_labels(self) -> None:
+        """Update Properties labels for the current model grid."""
+        if self.model_grid is None:
+            self.grid_file_label.setText("None")
+            self.grid_shape_label.setText("—")
+            self.grid_crs_label.setText("—")
+            self.grid_origin_label.setText("—")
+            self.grid_rotation_label.setText("—")
+            return
+
+        grid = self.model_grid
+
+        if self.model_grid_path is None:
+            file_text = "Unknown"
+        else:
+            file_text = str(self.model_grid_path)
+
+        if self.model_grid_model_name:
+            file_text = f"{file_text}\nModel: {self.model_grid_model_name}"
+
+        self.grid_file_label.setText(file_text)
+        self.grid_shape_label.setText(
+            f"{grid.nlay} layer(s), {grid.nrow} row(s), {grid.ncol} column(s)"
+        )
+        self.grid_crs_label.setText(grid.crs if grid.crs is not None else "Not defined")
+        self.grid_origin_label.setText(f"X={grid.xorigin:g}, Y={grid.yorigin:g}")
+        self.grid_rotation_label.setText(f"{grid.angrot:g}°")
+
+    def clear_model_grid(self) -> None:
+        """Remove the active model grid and use row/column axes."""
+        self.model_grid = None
+        self.model_grid_path = None
+        self.model_grid_model_name = None
+
+        self.clear_grid_action.setEnabled(False)
+        self._update_grid_labels()
+        self.refresh_view()
+
+        self.statusBar().showMessage(
+            "Model grid cleared.",
+            3000,
+        )
+
     def open_file(self):
         start = self.settings.value("lastDirectory", str(Path.home()))
         path, _ = QFileDialog.getOpenFileName(
@@ -1324,6 +1586,7 @@ class MainWindow(QMainWindow):
                 tick_interval=tick_interval,
                 fill_opacity=(self.fill_opacity_spin.value() / 100.0),
                 contour_opacity=(self.contour_opacity_spin.value() / 100.0),
+                grid=self.model_grid,
             )
         except ValueError as exc:
             if custom_scale is None:
