@@ -12,40 +12,97 @@ from chikasui.readers.modpath import (
 )
 
 
-def test_invalid_manual_range_is_restored(qtbot):
+def test_invalid_manual_range_is_restored(
+    qtbot,
+):
     window = MainWindow()
     qtbot.addWidget(window)
 
-    window.auto_range_check.setChecked(False)
+    window._active_custom_scale_id = None
+    window._updating_color_controls = True
 
-    window._color_scale.minimum = 0.0
-    window._color_scale.maximum = 1.0
+    try:
+        window._set_checkbox_value(
+            window.log_check,
+            False,
+        )
+        window._set_checkbox_value(
+            window.auto_range_check,
+            False,
+        )
 
-    window.minimum_spin.setValue(0.8)
-    window.maximum_spin.setValue(0.5)
+        window._color_scale.minimum = 0.0
+        window._color_scale.maximum = 1.0
+        window._color_scale.logarithmic = False
 
+        window._set_spinbox_value(
+            window.minimum_spin,
+            0.8,
+        )
+        window._set_spinbox_value(
+            window.maximum_spin,
+            0.5,
+        )
+    finally:
+        window._updating_color_controls = False
+
+    window._update_color_range_controls()
     window._commit_color_range()
 
     assert window.minimum_spin.value() == pytest.approx(0.0)
     assert window.maximum_spin.value() == pytest.approx(1.0)
 
 
-def test_invalid_log_scale_toggle_is_restored(qtbot):
+def test_invalid_log_scale_toggle_is_restored(
+    qtbot,
+):
     window = MainWindow()
     qtbot.addWidget(window)
 
-    window.auto_range_check.setChecked(False)
+    # MainWindow restores the previous application state during
+    # construction. Establish the exact built-in state required
+    # by this test before emitting the toggle signal.
+    window._active_custom_scale_id = None
+    window._updating_color_controls = True
 
-    window._color_scale.minimum = 0.0
-    window._color_scale.maximum = 1.0
-    window._color_scale.logarithmic = False
+    try:
+        window._set_checkbox_value(
+            window.log_check,
+            False,
+        )
+        window._set_checkbox_value(
+            window.auto_range_check,
+            False,
+        )
+        window._set_spinbox_value(
+            window.minimum_spin,
+            0.0,
+        )
+        window._set_spinbox_value(
+            window.maximum_spin,
+            1.0,
+        )
 
-    window.minimum_spin.setValue(0.0)
-    window.maximum_spin.setValue(1.0)
+        window._color_scale.minimum = 0.0
+        window._color_scale.maximum = 1.0
+        window._color_scale.logarithmic = False
+        window._builtin_auto_range = False
+    finally:
+        window._updating_color_controls = False
 
+    window._update_color_range_controls()
+
+    assert not window.log_check.isChecked()
+    assert not window.auto_range_check.isChecked()
+    assert window.minimum_spin.value() == pytest.approx(0.0)
+    assert window.maximum_spin.value() == pytest.approx(1.0)
+
+    # This changes False to True, so toggled is emitted and
+    # _commit_log_scale() must reject the nonpositive minimum.
     window.log_check.setChecked(True)
 
     assert not window.log_check.isChecked()
+    assert window._color_scale.logarithmic is False
     assert window.minimum_spin.value() == pytest.approx(0.0)
     assert window.maximum_spin.value() == pytest.approx(1.0)
 
