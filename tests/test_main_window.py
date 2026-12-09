@@ -8,10 +8,24 @@ from PySide6.QtCore import QProcess
 from PySide6.QtWidgets import QMessageBox
 
 from chikasui.core.models import GridDefinition
-from chikasui.gui.main_window import MainWindow
+from chikasui.gui.main_window import (
+    BACKGROUND_GSI_STANDARD_KEY,
+    BACKGROUND_NONE_KEY,
+    MainWindow,
+)
 from chikasui.readers.modpath import (
     EndpointResult,
     PathlineResult,
+)
+from chikasui.spatial.tile_mosaic import (
+    TileMosaic,
+)
+from chikasui.spatial.tile_provider import (
+    GSI_STANDARD_PROVIDER,
+)
+from chikasui.spatial.tiles import (
+    TileRange,
+    tile_range_extent,
 )
 
 
@@ -46,6 +60,29 @@ def make_grid(
         yorigin=200.0,
         angrot=15.0,
         crs="EPSG:6677",
+    )
+
+
+def make_background_mosaic() -> TileMosaic:
+    tile_range = TileRange(
+        zoom=5,
+        minimum_x=28,
+        maximum_x=28,
+        minimum_y=12,
+        maximum_y=12,
+    )
+
+    image = np.zeros(
+        (256, 256, 4),
+        dtype=np.uint8,
+    )
+    image[:, :, 3] = 255
+
+    return TileMosaic(
+        image=image,
+        extent=tile_range_extent(tile_range),
+        tile_range=tile_range,
+        provider=(GSI_STANDARD_PROVIDER),
     )
 
 
@@ -485,6 +522,7 @@ def test_clear_model_grid(
     window.model_grid_path = tmp_path / "model.nam"
     window.model_grid_model_name = "gwf_model"
     window.clear_grid_action.setEnabled(True)
+    window.background_mosaic = make_background_mosaic()
 
     refresh_calls = []
 
@@ -504,6 +542,8 @@ def test_clear_model_grid(
     assert not (window.clear_grid_action.isEnabled())
     assert window.grid_file_label.text() == "None"
     assert refresh_calls == [True]
+    assert window.background_mosaic is None
+    assert not (window.refresh_background_button.isEnabled())
 
 
 def test_refresh_view_passes_model_grid(
@@ -628,3 +668,111 @@ def test_apply_georeferenced_grid(
     assert window.grid_origin_label.text() == "X=50000, Y=25000"
     assert window.grid_rotation_label.text() == "12.5°"
     assert refresh_calls == [True]
+
+
+def test_background_selection_updates_controls(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    gsi_index = window.background_combo.findData(BACKGROUND_GSI_STANDARD_KEY)
+    window.background_combo.setCurrentIndex(gsi_index)
+
+    assert window.background_opacity_spin.isEnabled()
+    assert not (window.refresh_background_button.isEnabled())
+
+    window.model_grid = make_grid()
+    window._on_background_changed(gsi_index)
+
+    assert window.refresh_background_button.isEnabled()
+
+    none_index = window.background_combo.findData(BACKGROUND_NONE_KEY)
+    window.background_mosaic = make_background_mosaic()
+    window.background_combo.setCurrentIndex(none_index)
+
+    assert window.background_mosaic is None
+    assert not (window.background_opacity_spin.isEnabled())
+
+
+def test_refresh_background_map_applies_mosaic(
+    qtbot,
+    monkeypatch,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    window.model_grid = make_grid()
+    mosaic = make_background_mosaic()
+
+    gsi_index = window.background_combo.findData(BACKGROUND_GSI_STANDARD_KEY)
+    window.background_combo.setCurrentIndex(gsi_index)
+
+    monkeypatch.setattr(
+        window,
+        "_build_background_mosaic",
+        lambda: mosaic,
+    )
+
+    refresh_calls = []
+
+    monkeypatch.setattr(
+        window,
+        "refresh_view",
+        lambda: refresh_calls.append(True),
+    )
+
+    window.refresh_background_map()
+
+    assert window.background_mosaic is mosaic
+    assert refresh_calls == [True]
+
+
+def test_refresh_view_passes_background(
+    qtbot,
+    monkeypatch,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window._apply_default_display_settings()
+
+    grid = make_grid()
+    mosaic = make_background_mosaic()
+
+    window.model_grid = grid
+    window.background_mosaic = mosaic
+    window.result = FakeArrayResult(
+        np.arange(
+            6,
+            dtype=float,
+        ).reshape(1, 2, 3)
+    )
+
+    gsi_index = window.background_combo.findData(BACKGROUND_GSI_STANDARD_KEY)
+    window.background_combo.setCurrentIndex(gsi_index)
+    window.background_opacity_spin.setValue(65)
+
+    window.time_combo.clear()
+    window.time_combo.addItem(
+        "0",
+        0.0,
+    )
+    window.layer_spin.setMaximum(1)
+    window.layer_spin.setValue(1)
+
+    show_array_calls = []
+
+    monkeypatch.setattr(
+        window.canvas,
+        "show_array",
+        lambda *args, **kwargs: show_array_calls.append((args, kwargs)),
+    )
+
+    window.refresh_view()
+
+    assert len(show_array_calls) == 1
+
+    _args, kwargs = show_array_calls[0]
+
+    assert kwargs["background"] is mosaic
+    assert kwargs["background_opacity"] == pytest.approx(0.65)

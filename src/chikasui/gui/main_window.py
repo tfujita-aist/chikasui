@@ -6,6 +6,7 @@ import numpy as np
 from PySide6.QtCore import QProcess, QSettings, Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDockWidget,
@@ -44,6 +45,28 @@ from chikasui.readers.grid import (
 from chikasui.readers.modpath import (
     EndpointResult,
     PathlineResult,
+)
+from chikasui.spatial.tile_mosaic import (
+    TileMosaic,
+    TileMosaicError,
+    fetch_tile_mosaic,
+)
+from chikasui.spatial.tile_provider import (
+    GSI_STANDARD_PROVIDER,
+    TileCache,
+    TileProviderError,
+    default_tile_cache_root,
+)
+from chikasui.spatial.tiles import (
+    TileCalculationError,
+    TooManyTilesError,
+    choose_zoom_for_extent,
+    tile_range_for_extent,
+)
+from chikasui.spatial.transform import (
+    WEB_MERCATOR_CRS,
+    CoordinateTransformError,
+    transform_grid_extent,
 )
 from chikasui.visualization.color_scale_library import (
     ColorScaleLibrary,
@@ -90,6 +113,10 @@ DEFAULT_SHOW_CONTOURS = True
 DEFAULT_CONTOUR_OPACITY = 75
 DEFAULT_MASK_NO_DATA = True
 DEFAULT_NO_DATA_VALUE = -999.0
+BACKGROUND_NONE_KEY = "none"
+BACKGROUND_GSI_STANDARD_KEY = GSI_STANDARD_PROVIDER.id
+DEFAULT_BACKGROUND_KEY = BACKGROUND_NONE_KEY
+DEFAULT_BACKGROUND_OPACITY = 100
 
 SETTINGS_LIBRARY_PATH = "display/colorScaleLibraryPath"
 SETTINGS_COLORMAP_KEY = "display/colormapKey"
@@ -104,6 +131,8 @@ SETTINGS_SHOW_CONTOURS = "display/showContours"
 SETTINGS_CONTOUR_OPACITY = "display/contourOpacity"
 SETTINGS_MASK_NO_DATA = "display/maskNoData"
 SETTINGS_NO_DATA_VALUE = "display/noDataValue"
+SETTINGS_BACKGROUND_KEY = "display/backgroundMap"
+SETTINGS_BACKGROUND_OPACITY = "display/backgroundOpacity"
 
 
 class MainWindow(QMainWindow):
@@ -118,6 +147,8 @@ class MainWindow(QMainWindow):
         self.original_model_grid: GridDefinition | None = None
         self.model_grid_path: Path | None = None
         self.model_grid_model_name: str | None = None
+        self.background_mosaic: TileMosaic | None = None
+        self.tile_cache = TileCache(default_tile_cache_root())
         self.color_scale_library = ColorScaleLibrary()
         self._active_custom_scale_id: str | None = None
         self._builtin_auto_range = DEFAULT_AUTO_RANGE
@@ -577,6 +608,28 @@ class MainWindow(QMainWindow):
         self.grid_origin_label = QLabel("—")
         self.grid_rotation_label = QLabel("—")
 
+        self.background_combo = QComboBox()
+        self.background_combo.addItem(
+            "None",
+            BACKGROUND_NONE_KEY,
+        )
+        self.background_combo.addItem(
+            GSI_STANDARD_PROVIDER.name,
+            BACKGROUND_GSI_STANDARD_KEY,
+        )
+        self.background_combo.currentIndexChanged.connect(self._on_background_changed)
+        self.background_opacity_spin = QSpinBox()
+        self.background_opacity_spin.setRange(
+            0,
+            100,
+        )
+        self.background_opacity_spin.setSuffix("%")
+        self.background_opacity_spin.setValue(DEFAULT_BACKGROUND_OPACITY)
+        self.background_opacity_spin.valueChanged.connect(self._on_background_opacity_changed)
+        self.refresh_background_button = QPushButton("Refresh Background")
+        self.refresh_background_button.setEnabled(False)
+        self.refresh_background_button.clicked.connect(self.refresh_background_map)
+
         self.time_combo = QComboBox()
         self.time_combo.currentIndexChanged.connect(self.refresh_view)
 
@@ -677,6 +730,18 @@ class MainWindow(QMainWindow):
         form.addRow(
             "Rotation",
             self.grid_rotation_label,
+        )
+        form.addRow(
+            "Background map",
+            self.background_combo,
+        )
+        form.addRow(
+            "Background opacity",
+            self.background_opacity_spin,
+        )
+        form.addRow(
+            "",
+            self.refresh_background_button,
         )
         form.addRow("Time", self.time_combo)
         form.addRow("Layer", self.layer_spin)
@@ -842,6 +907,23 @@ class MainWindow(QMainWindow):
                 minimum=0,
                 maximum=100,
             )
+            background_key = self.settings.value(
+                SETTINGS_BACKGROUND_KEY,
+                DEFAULT_BACKGROUND_KEY,
+            )
+
+            if not isinstance(
+                background_key,
+                str,
+            ):
+                background_key = DEFAULT_BACKGROUND_KEY
+
+            background_opacity = self._setting_as_int(
+                self.settings.value(SETTINGS_BACKGROUND_OPACITY),
+                default=DEFAULT_BACKGROUND_OPACITY,
+                minimum=0,
+                maximum=100,
+            )
 
             # Invalid stored manual limits must not prevent startup.
             if maximum <= minimum:
@@ -896,6 +978,18 @@ class MainWindow(QMainWindow):
             self.fill_opacity_spin.setValue(fill_opacity)
             self.contour_opacity_spin.setValue(contour_opacity)
 
+            background_index = self.background_combo.findData(background_key)
+
+            if background_index < 0:
+                background_index = self.background_combo.findData(DEFAULT_BACKGROUND_KEY)
+
+            if background_index >= 0:
+                signals_were_blocked = self.background_combo.blockSignals(True)
+                self.background_combo.setCurrentIndex(background_index)
+                self.background_combo.blockSignals(signals_were_blocked)
+
+            self.background_opacity_spin.setValue(background_opacity)
+
             self._color_scale.minimum = minimum
             self._color_scale.maximum = maximum
             self._color_scale.tick_interval = tick_interval
@@ -919,6 +1013,7 @@ class MainWindow(QMainWindow):
 
         self._on_colormap_changed(self.colormap_combo.currentIndex())
         self._update_color_range_controls()
+        self._on_background_changed(self.background_combo.currentIndex())
 
     def _restore_color_scale_library(
         self,
@@ -1017,6 +1112,14 @@ class MainWindow(QMainWindow):
         self.settings.setValue(
             SETTINGS_NO_DATA_VALUE,
             self.mask_value_spin.value(),
+        )
+        self.settings.setValue(
+            SETTINGS_BACKGROUND_KEY,
+            self._selected_background_key(),
+        )
+        self.settings.setValue(
+            SETTINGS_BACKGROUND_OPACITY,
+            self.background_opacity_spin.value(),
         )
 
         self.settings.sync()
@@ -1144,10 +1247,23 @@ class MainWindow(QMainWindow):
             self._color_scale.tick_interval = DEFAULT_TICK_INTERVAL
             self._color_scale.logarithmic = DEFAULT_LOGARITHMIC
             self._builtin_auto_range = DEFAULT_AUTO_RANGE
+
+            background_index = self.background_combo.findData(DEFAULT_BACKGROUND_KEY)
+
+            if background_index >= 0:
+                signals_were_blocked = self.background_combo.blockSignals(True)
+                self.background_combo.setCurrentIndex(background_index)
+                self.background_combo.blockSignals(signals_were_blocked)
+            signals_were_blocked = self.background_opacity_spin.blockSignals(True)
+            self.background_opacity_spin.setValue(DEFAULT_BACKGROUND_OPACITY)
+            self.background_opacity_spin.blockSignals(signals_were_blocked)
+            self.background_mosaic = None
+
         finally:
             self._updating_color_controls = False
 
         self._update_color_range_controls()
+        self._on_background_changed(self.background_combo.currentIndex())
 
     def closeEvent(self, event) -> None:
         self._save_display_state()
@@ -1210,6 +1326,187 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             (f"Color-scale library: {self.color_scale_library.path}"),
             5000,
+        )
+
+    def _selected_background_key(
+        self,
+    ) -> str:
+        """Return the selected background-provider key."""
+        value = self.background_combo.currentData()
+
+        if isinstance(value, str):
+            return value
+
+        return BACKGROUND_NONE_KEY
+
+    def _on_background_changed(
+        self,
+        _index: int,
+    ) -> None:
+        """Update background controls after provider selection."""
+        enabled = self._selected_background_key() != BACKGROUND_NONE_KEY
+
+        self.background_opacity_spin.setEnabled(enabled)
+        self.refresh_background_button.setEnabled(enabled and self.model_grid is not None)
+
+        if not enabled:
+            self.background_mosaic = None
+
+        self.refresh_view()
+
+    def _on_background_opacity_changed(
+        self,
+        _value: int,
+    ) -> None:
+        """Redraw the existing background with new opacity."""
+        self.refresh_view()
+
+    def _active_background(
+        self,
+    ) -> TileMosaic | None:
+        """Return the active mosaic for the selected provider."""
+        if self._selected_background_key() == BACKGROUND_NONE_KEY:
+            return None
+
+        if self.background_mosaic is None:
+            return None
+
+        if self.background_mosaic.provider.id != self._selected_background_key():
+            return None
+
+        return self.background_mosaic
+
+    def refresh_background_map(
+        self,
+    ) -> None:
+        """Fetch and compose background tiles for the model grid."""
+        if self._selected_background_key() == BACKGROUND_NONE_KEY:
+            self.statusBar().showMessage(
+                "Select a background map first.",
+                5000,
+            )
+            return
+
+        if self.model_grid is None:
+            QMessageBox.warning(
+                self,
+                "No model grid",
+                ("Open a model grid before loading a background map."),
+            )
+            return
+
+        if self.model_grid.crs is None:
+            QMessageBox.warning(
+                self,
+                "Grid CRS required",
+                ("Set the model grid CRS with Georeference Grid before loading a background map."),
+            )
+            return
+
+        self.statusBar().showMessage("Loading GSI background map...")
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+
+        try:
+            mosaic = self._build_background_mosaic()
+        except (
+            CoordinateTransformError,
+            TileCalculationError,
+            TileMosaicError,
+            TileProviderError,
+            ValueError,
+        ) as exc:
+            QMessageBox.warning(
+                self,
+                "Could not load background map",
+                str(exc),
+            )
+            self.statusBar().showMessage(
+                "Could not load background map.",
+                5000,
+            )
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        self.background_mosaic = mosaic
+        self.refresh_view()
+
+        if mosaic.failures:
+            message = f"Background map loaded with {len(mosaic.failures)} unavailable tile(s)."
+        else:
+            message = "Background map loaded."
+
+        self.statusBar().showMessage(
+            message,
+            5000,
+        )
+
+    def _build_background_mosaic(
+        self,
+    ) -> TileMosaic:
+        """Build the selected provider mosaic for the model extent."""
+        if self.model_grid is None:
+            raise ValueError("A model grid is required.")
+
+        provider_key = self._selected_background_key()
+
+        if provider_key != BACKGROUND_GSI_STANDARD_KEY:
+            raise ValueError(f"Unsupported background-map provider: {provider_key}")
+
+        extent = transform_grid_extent(
+            self.model_grid,
+            target_crs=WEB_MERCATOR_CRS,
+        )
+
+        viewport_width = max(
+            self.canvas.width(),
+            256,
+        )
+        viewport_height = max(
+            self.canvas.height(),
+            256,
+        )
+
+        zoom = choose_zoom_for_extent(
+            extent,
+            viewport_width=viewport_width,
+            viewport_height=viewport_height,
+            minimum_zoom=(GSI_STANDARD_PROVIDER.minimum_zoom),
+            maximum_zoom=(GSI_STANDARD_PROVIDER.maximum_zoom),
+            tile_size=(GSI_STANDARD_PROVIDER.tile_size),
+        )
+
+        try:
+            tile_range = tile_range_for_extent(
+                extent,
+                zoom=zoom,
+                maximum_tile_count=64,
+            )
+        except TooManyTilesError:
+            # The calculated zoom should normally fit the viewport.
+            # If a highly distorted CRS still exceeds the limit,
+            # reduce detail until the tile count is acceptable.
+            while zoom > GSI_STANDARD_PROVIDER.minimum_zoom:
+                zoom -= 1
+
+                try:
+                    tile_range = tile_range_for_extent(
+                        extent,
+                        zoom=zoom,
+                        maximum_tile_count=64,
+                    )
+                except TooManyTilesError:
+                    continue
+
+                break
+            else:
+                raise
+
+        return fetch_tile_mosaic(
+            tile_range,
+            provider=GSI_STANDARD_PROVIDER,
+            cache=self.tile_cache,
+            allow_partial=True,
         )
 
     def open_model_grid(self) -> None:
@@ -1277,6 +1574,9 @@ class MainWindow(QMainWindow):
 
         self.georeference_grid_action.setEnabled(True)
         self.clear_grid_action.setEnabled(True)
+        self.refresh_background_button.setEnabled(
+            self._selected_background_key() != BACKGROUND_NONE_KEY
+        )
         self._update_grid_labels()
         self.refresh_view()
 
@@ -1314,11 +1614,12 @@ class MainWindow(QMainWindow):
             return
 
         self.model_grid = grid
+        self.background_mosaic = None
         self._update_grid_labels()
         self.refresh_view()
 
         self.statusBar().showMessage(
-            "Model grid georeference updated.",
+            ("Model grid georeference updated. Refresh the background map."),
             5000,
         )
 
@@ -1460,9 +1761,11 @@ class MainWindow(QMainWindow):
         self.original_model_grid = None
         self.model_grid_path = None
         self.model_grid_model_name = None
+        self.background_mosaic = None
 
         self.georeference_grid_action.setEnabled(False)
         self.clear_grid_action.setEnabled(False)
+        self.refresh_background_button.setEnabled(False)
         self._update_grid_labels()
         self.refresh_view()
 
@@ -1647,6 +1950,8 @@ class MainWindow(QMainWindow):
                 fill_opacity=(self.fill_opacity_spin.value() / 100.0),
                 contour_opacity=(self.contour_opacity_spin.value() / 100.0),
                 grid=self.model_grid,
+                background=self._active_background(),
+                background_opacity=(self.background_opacity_spin.value() / 100.0),
             )
         except ValueError as exc:
             if custom_scale is None:
