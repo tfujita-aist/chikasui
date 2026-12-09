@@ -1,3 +1,14 @@
+from chikasui.spatial.tile_mosaic import (
+    DEFAULT_MAX_MOSAIC_PIXELS,
+    TileFailure,
+    TileImageDecodeError,
+    TileMosaic,
+    TileMosaicError,
+    TileMosaicSizeError,
+    build_tile_mosaic,
+    fetch_tile_mosaic,
+    load_tile_image,
+)
 from chikasui.spatial.tile_provider import (
     DEFAULT_MAX_RESPONSE_BYTES,
     DEFAULT_REQUEST_TIMEOUT,
@@ -45,6 +56,7 @@ from chikasui.spatial.transform import (
 )
 
 __all__ = [
+    "DEFAULT_MAX_MOSAIC_PIXELS",
     "DEFAULT_MAX_RESPONSE_BYTES",
     "DEFAULT_MAX_TILE_COUNT",
     "DEFAULT_MAX_ZOOM",
@@ -65,14 +77,22 @@ __all__ = [
     "TileCalculationError",
     "TileCoordinate",
     "TileDownloadError",
+    "TileFailure",
+    "TileImageDecodeError",
+    "TileMosaic",
+    "TileMosaicError",
+    "TileMosaicSizeError",
     "TileProvider",
     "TileProviderError",
     "TileRange",
     "TileResponseTooLargeError",
     "TooManyTilesError",
+    "build_tile_mosaic",
     "choose_zoom_for_extent",
     "create_transformer",
     "default_tile_cache_root",
+    "fetch_tile_mosaic",
+    "load_tile_image",
     "meters_per_pixel",
     "normalize_crs",
     "tile_bounds",
