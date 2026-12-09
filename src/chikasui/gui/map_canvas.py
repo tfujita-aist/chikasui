@@ -12,6 +12,15 @@ from matplotlib.ticker import MaxNLocator, MultipleLocator
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 
 from chikasui.core.models import GridDefinition
+from chikasui.spatial.tile_mosaic import (
+    TileMosaic,
+)
+from chikasui.spatial.transform import (
+    WEB_MERCATOR_CRS,
+    CoordinateTransformError,
+    transform_grid_centers,
+    transform_grid_edges,
+)
 
 
 class MapCanvas(FigureCanvasQTAgg):
@@ -59,6 +68,8 @@ class MapCanvas(FigureCanvasQTAgg):
         fill_opacity: float = 1.0,
         contour_opacity: float = 0.75,
         grid: GridDefinition | None = None,
+        background: TileMosaic | None = None,
+        background_opacity: float = 1.0,
     ) -> None:
         self._remove_colorbar()
 
@@ -67,6 +78,9 @@ class MapCanvas(FigureCanvasQTAgg):
 
         if not 0.0 <= contour_opacity <= 1.0:
             raise ValueError("Contour opacity must be between 0 and 1.")
+
+        if not 0.0 <= background_opacity <= 1.0:
+            raise ValueError("Background opacity must be between 0 and 1.")
 
         self.axes.clear()
         self.axes.set_anchor("W")
@@ -81,6 +95,13 @@ class MapCanvas(FigureCanvasQTAgg):
 
         if grid is not None:
             grid.validate_array_shape(raw_values)
+
+        if background is not None:
+            if grid is None:
+                raise ValueError("A model grid is required when displaying a background map.")
+
+            if grid.crs is None:
+                raise ValueError("The model grid must have a CRS when displaying a background map.")
 
         arr = np.ma.masked_invalid(raw_values)
 
@@ -120,6 +141,58 @@ class MapCanvas(FigureCanvasQTAgg):
             maximum=maximum,
         )
 
+        edge_coordinates = None
+        center_coordinates = None
+        display_extent = None
+        axis_crs = None
+
+        if grid is not None:
+            if background is None:
+                edge_coordinates = grid.edge_coordinates
+                center_coordinates = grid.center_coordinates
+                display_extent = grid.extent
+                axis_crs = grid.crs
+            else:
+                try:
+                    edge_coordinates = transform_grid_edges(
+                        grid,
+                        target_crs=(WEB_MERCATOR_CRS),
+                    )
+                    center_coordinates = transform_grid_centers(
+                        grid,
+                        target_crs=(WEB_MERCATOR_CRS),
+                    )
+                except CoordinateTransformError as exc:
+                    raise ValueError(
+                        f"Could not transform the model grid for the background map: {exc}"
+                    ) from exc
+
+                display_extent = _coordinate_extent(edge_coordinates)
+                axis_crs = WEB_MERCATOR_CRS
+
+        if background is not None:
+            (
+                background_xmin,
+                background_xmax,
+                background_ymin,
+                background_ymax,
+            ) = background.extent
+
+            self.axes.imshow(
+                background.image,
+                origin="upper",
+                extent=(
+                    background_xmin,
+                    background_xmax,
+                    background_ymin,
+                    background_ymax,
+                ),
+                alpha=background_opacity,
+                aspect="equal",
+                interpolation="nearest",
+                zorder=0,
+            )
+
         if grid is None:
             image = self.axes.imshow(
                 arr,
@@ -132,7 +205,10 @@ class MapCanvas(FigureCanvasQTAgg):
                 zorder=2,
             )
         else:
-            edge_x, edge_y = grid.edge_coordinates
+            if edge_coordinates is None or display_extent is None:
+                raise RuntimeError("Model-grid display coordinates were not prepared.")
+
+            edge_x, edge_y = edge_coordinates
 
             image = self.axes.pcolormesh(
                 edge_x,
@@ -145,7 +221,8 @@ class MapCanvas(FigureCanvasQTAgg):
                 zorder=2,
             )
 
-            xmin, xmax, ymin, ymax = grid.extent
+            xmin, xmax, ymin, ymax = display_extent
+
             self.axes.set_xlim(
                 xmin,
                 xmax,
@@ -181,7 +258,10 @@ class MapCanvas(FigureCanvasQTAgg):
                             zorder=3,
                         )
                     else:
-                        center_x, center_y = grid.center_coordinates
+                        if center_coordinates is None:
+                            raise RuntimeError("Model-grid center coordinates were not prepared.")
+
+                        center_x, center_y = center_coordinates
 
                         self.axes.contour(
                             center_x,
@@ -203,9 +283,36 @@ class MapCanvas(FigureCanvasQTAgg):
         if grid is None:
             self.axes.set_xlabel("Column")
             self.axes.set_ylabel("Row")
-        else:
+        elif axis_crs is None:
             self.axes.set_xlabel("X")
             self.axes.set_ylabel("Y")
+        else:
+            self.axes.set_xlabel(f"X ({axis_crs})")
+            self.axes.set_ylabel(f"Y ({axis_crs})")
+
+        if background is not None:
+            attribution = background.provider.attribution
+
+            if background.failures:
+                attribution = f"{attribution} ({len(background.failures)} tile(s) unavailable)"
+
+            self.axes.text(
+                0.995,
+                0.005,
+                attribution,
+                transform=self.axes.transAxes,
+                horizontalalignment="right",
+                verticalalignment="bottom",
+                fontsize=7,
+                color="black",
+                bbox={
+                    "facecolor": "white",
+                    "edgecolor": "none",
+                    "alpha": 0.75,
+                    "pad": 2.0,
+                },
+                zorder=10,
+            )
 
         divider = make_axes_locatable(self.axes)
 
@@ -347,3 +454,34 @@ class MapCanvas(FigureCanvasQTAgg):
         levels = locator.tick_values(vmin, vmax)
 
         return levels[(levels >= vmin) & (levels <= vmax)]
+
+
+def _coordinate_extent(
+    coordinates: tuple[
+        np.ndarray,
+        np.ndarray,
+    ],
+) -> tuple[
+    float,
+    float,
+    float,
+    float,
+]:
+    """Return xmin, xmax, ymin, ymax from coordinate arrays."""
+    x_values, y_values = coordinates
+
+    if x_values.shape != y_values.shape:
+        raise ValueError("Coordinate arrays must have matching shapes.")
+
+    if x_values.size == 0 or y_values.size == 0:
+        raise ValueError("Coordinate arrays must not be empty.")
+
+    if np.any(~np.isfinite(x_values)) or np.any(~np.isfinite(y_values)):
+        raise ValueError("Coordinate arrays must contain finite values.")
+
+    return (
+        float(x_values.min()),
+        float(x_values.max()),
+        float(y_values.min()),
+        float(y_values.max()),
+    )
