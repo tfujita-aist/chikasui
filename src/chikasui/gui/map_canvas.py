@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
+from matplotlib import font_manager
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.colors import (
     Colormap,
@@ -8,6 +9,9 @@ from matplotlib.colors import (
     Normalize,
 )
 from matplotlib.figure import Figure
+from matplotlib.font_manager import (
+    FontProperties,
+)
 from matplotlib.ticker import MaxNLocator, MultipleLocator
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 
@@ -21,6 +25,19 @@ from chikasui.spatial.transform import (
     transform_grid_centers,
     transform_grid_edges,
 )
+
+JAPANESE_FONT_FAMILIES = (
+    "Hiragino Sans",
+    "Hiragino Kaku Gothic ProN",
+    "Yu Gothic",
+    "Meiryo",
+    "Noto Sans CJK JP",
+    "Noto Sans JP",
+    "IPAexGothic",
+    "IPAGothic",
+)
+
+FALLBACK_ATTRIBUTION = "Source: Geospatial Information Authority of Japan"
 
 
 class MapCanvas(FigureCanvasQTAgg):
@@ -36,6 +53,7 @@ class MapCanvas(FigureCanvasQTAgg):
 
         self._colorbar = None
         self._colorbar_axes = None
+        self._attribution_font = _japanese_font_properties()
 
         # Reserve ordinary outer margins. The colorbar is attached
         # directly to the map axes later.
@@ -291,7 +309,10 @@ class MapCanvas(FigureCanvasQTAgg):
             self.axes.set_ylabel(f"Y ({axis_crs})")
 
         if background is not None:
-            attribution = background.provider.attribution
+            if self._attribution_font is None:
+                attribution = FALLBACK_ATTRIBUTION
+            else:
+                attribution = background.provider.attribution
 
             if background.failures:
                 attribution = f"{attribution} ({len(background.failures)} tile(s) unavailable)"
@@ -304,6 +325,7 @@ class MapCanvas(FigureCanvasQTAgg):
                 horizontalalignment="right",
                 verticalalignment="bottom",
                 fontsize=7,
+                fontproperties=(self._attribution_font),
                 color="black",
                 bbox={
                     "facecolor": "white",
@@ -485,3 +507,21 @@ def _coordinate_extent(
         float(y_values.min()),
         float(y_values.max()),
     )
+
+
+def _japanese_font_properties() -> FontProperties | None:
+    """Return an installed Japanese font for Matplotlib text."""
+    for family in JAPANESE_FONT_FAMILIES:
+        properties = FontProperties(family=family)
+
+        try:
+            font_path = font_manager.findfont(
+                properties,
+                fallback_to_default=False,
+            )
+        except ValueError:
+            continue
+
+        return FontProperties(fname=font_path)
+
+    return None

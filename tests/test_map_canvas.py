@@ -1,9 +1,15 @@
 import numpy as np
 import pytest
 from matplotlib.collections import QuadMesh
+from matplotlib.font_manager import (
+    FontProperties,
+)
 
 from chikasui.core.models import GridDefinition
-from chikasui.gui.map_canvas import MapCanvas
+from chikasui.gui.map_canvas import (
+    FALLBACK_ATTRIBUTION,
+    MapCanvas,
+)
 from chikasui.spatial.tile_mosaic import (
     TileFailure,
     TileMosaic,
@@ -827,3 +833,73 @@ def test_background_attribution_reports_failures(
     text_values = [text.get_text() for text in canvas.axes.texts]
 
     assert any("1 tile(s) unavailable" in text for text in text_values)
+
+
+def test_background_attribution_uses_provider_text(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    grid = GridDefinition(
+        nlay=1,
+        nrow=1,
+        ncol=1,
+        delr=np.array([0.1]),
+        delc=np.array([0.1]),
+        top=np.zeros((1, 1)),
+        botm=np.zeros((1, 1, 1)),
+        xorigin=139.0,
+        yorigin=35.0,
+        crs="EPSG:4326",
+    )
+
+    background = make_test_background()
+
+    canvas._attribution_font = FontProperties(family=["sans-serif"])
+
+    canvas.show_array(
+        np.array([[1.0]]),
+        title="Japanese attribution",
+        contours=False,
+        grid=grid,
+        background=background,
+    )
+
+    text_values = [text.get_text() for text in canvas.axes.texts]
+
+    assert background.provider.attribution in text_values
+
+
+def test_background_attribution_falls_back_to_english(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    grid = GridDefinition(
+        nlay=1,
+        nrow=1,
+        ncol=1,
+        delr=np.array([0.1]),
+        delc=np.array([0.1]),
+        top=np.zeros((1, 1)),
+        botm=np.zeros((1, 1, 1)),
+        xorigin=139.0,
+        yorigin=35.0,
+        crs="EPSG:4326",
+    )
+
+    canvas._attribution_font = None
+
+    canvas.show_array(
+        np.array([[1.0]]),
+        title="Fallback attribution",
+        contours=False,
+        grid=grid,
+        background=(make_test_background()),
+    )
+
+    text_values = [text.get_text() for text in canvas.axes.texts]
+
+    assert FALLBACK_ATTRIBUTION in (text_values)
