@@ -249,7 +249,29 @@ def test_load_mfw_displays_crs_name(
         lambda path: georeference,
     )
 
-    grid = make_grid()
+    grid = GridDefinition(
+        nlay=1,
+        nrow=229,
+        ncol=185,
+        delr=np.full(
+            185,
+            49.95455,
+            dtype=float,
+        ),
+        delc=np.full(
+            229,
+            49.8289,
+            dtype=float,
+        ),
+        top=np.zeros(
+            (229, 185),
+            dtype=float,
+        ),
+        botm=np.zeros(
+            (1, 229, 185),
+            dtype=float,
+        ),
+    )
 
     dialog = GridGeoreferenceDialog(
         grid=grid,
@@ -261,6 +283,16 @@ def test_load_mfw_displays_crs_name(
 
     assert dialog.crs_edit.text() == ("EPSG:6683")
     assert dialog._loaded_crs_definition is not None
+
+    assert float(dialog.xorigin_edit.text()) == pytest.approx(
+        25217.178252814,
+        abs=0.01,
+    )
+    assert float(dialog.yorigin_edit.text()) == pytest.approx(
+        33836.952115124,
+        abs=0.01,
+    )
+    assert float(dialog.rotation_edit.text()) == pytest.approx(15.0)
 
 
 def test_dialog_reopened_with_wkt_uses_short_crs_name(

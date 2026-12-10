@@ -281,9 +281,11 @@ class GridGeoreferenceDialog(QDialog):
         self.crs_edit.setToolTip(georeference.crs or "")
         self.crs_edit.setModified(False)
         self.crs_edit.setCursorPosition(0)
-        self.xorigin_edit.setText(_format_number(georeference.xorigin))
-        self.yorigin_edit.setText(_format_number(georeference.yorigin))
-        self.rotation_edit.setText(_format_number(georeference.rotation))
+        converted_grid = georeference.apply_to_grid(self.grid)
+
+        self.xorigin_edit.setText(_format_number(converted_grid.xorigin))
+        self.yorigin_edit.setText(_format_number(converted_grid.yorigin))
+        self.rotation_edit.setText(_format_number(converted_grid.angrot))
 
         self._update_extent_preview()
 

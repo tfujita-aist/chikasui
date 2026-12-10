@@ -8,6 +8,8 @@ from pathlib import Path
 from pyproj import CRS
 from pyproj.exceptions import CRSError
 
+from chikasui.core.models import GridDefinition
+
 
 class GeoreferenceLoadError(ValueError):
     """Raised when a georeference file cannot be loaded."""
@@ -56,6 +58,24 @@ class VisualModflowGeoreference:
             return f"{name}:{code}"
 
         return horizontal.name
+
+    def apply_to_grid(
+        self,
+        grid: GridDefinition,
+    ) -> GridDefinition:
+        """Convert MFW values to Chikasui grid-frame coordinates."""
+        rotation = 90.0 - self.rotation
+        angle = math.radians(rotation)
+
+        xorigin = self.xorigin + grid.height * math.sin(angle)
+        yorigin = self.yorigin - grid.height * math.cos(angle)
+
+        return grid.with_spatial_reference(
+            xorigin=xorigin,
+            yorigin=yorigin,
+            angrot=rotation,
+            crs=self.crs,
+        )
 
 
 def load_visual_modflow_georeference(
