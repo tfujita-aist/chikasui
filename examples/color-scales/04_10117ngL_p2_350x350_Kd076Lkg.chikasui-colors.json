@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "scales": [
+    {
+      "id": "e728d805-37d8-4025-9ff6-e1499cd258e0",
+      "name": "04_10117ngL_p2_350x350_Kd0.76Lkg",
+      "axis_scale": "logarithmic",
+      "intervals": [
+        {
+          "minimum": 9.88435e-05,
+          "minimum_color": "#0000ff",
+          "maximum": 0.000494218,
+          "maximum_color": "#0000ff"
+        },
+        {
+          "minimum": 0.000494218,
+          "minimum_color": "#0096ff",
+          "maximum": 0.000988435,
+          "maximum_color": "#0096ff"
+        },
+        {
+          "minimum": 0.000988435,
+          "minimum_color": "#73fdff",
+          "maximum": 0.004942177,
+          "maximum_color": "#73fdff"
+        },
+        {
+          "minimum": 0.004942177,
+          "minimum_color": "#00f900",
+          "maximum": 0.009884353,
+          "maximum_color": "#00f900"
+        },
+        {
+          "minimum": 0.009884353,
+          "minimum_color": "#fffb00",
+          "maximum": 0.049421765,
+          "maximum_color": "#fffb00"
+        },
+        {
+          "minimum": 0.049421765,
+          "minimum_color": "#ff9300",
+          "maximum": 0.098843531,
+          "maximum_color": "#ff9300"
+        },
+        {
+          "minimum": 0.098843531,
+          "minimum_color": "#ff0000",
+          "maximum": 0.494217653,
+          "maximum_color": "#ff0000"
+        },
+        {
+          "minimum": 0.494217653,
+          "minimum_color": "#942192",
+          "maximum": 1.0,
+          "maximum_color": "#942192"
+        }
+      ]
+    }
+  ]
+}
