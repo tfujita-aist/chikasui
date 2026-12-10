@@ -232,3 +232,25 @@ def _require_grid_crs(
         raise CoordinateTransformError("The model grid does not have a CRS.")
 
     return normalize_crs(grid.crs)
+
+
+def crs_display_name(
+    crs: str | None,
+) -> str:
+    """Return a concise display name for a CRS definition."""
+    if crs is None:
+        return "Not defined"
+
+    try:
+        parsed = CRS.from_user_input(crs)
+    except CRSError:
+        return crs
+
+    horizontal = parsed.to_2d()
+    authority = horizontal.to_authority()
+
+    if authority is not None:
+        name, code = authority
+        return f"{name}:{code}"
+
+    return horizontal.name

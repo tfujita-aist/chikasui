@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from pyproj import CRS
 
 from chikasui.core.models import (
     GridDefinition,
@@ -8,6 +9,7 @@ from chikasui.spatial.transform import (
     WEB_MERCATOR_CRS,
     CoordinateTransformError,
     create_transformer,
+    crs_display_name,
     normalize_crs,
     transform_coordinates,
     transform_grid_centers,
@@ -248,3 +250,20 @@ def test_transform_extent_rejects_negative_densification():
             target_crs=WEB_MERCATOR_CRS,
             densify_points=-1,
         )
+
+
+def test_crs_display_name_uses_authority():
+    assert crs_display_name("EPSG:6683") == "EPSG:6683"
+
+
+def test_crs_display_name_uses_name_without_authority():
+    crs = CRS.from_epsg(6683).to_wkt()
+
+    assert crs_display_name(crs) in {
+        "EPSG:6683",
+        ("JGD2011 / Japan Plane Rectangular CS XV"),
+    }
+
+
+def test_crs_display_name_handles_none():
+    assert crs_display_name(None) == "Not defined"

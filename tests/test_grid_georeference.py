@@ -1,9 +1,14 @@
 import numpy as np
 import pytest
+from pyproj import CRS
+from PySide6.QtWidgets import QFileDialog
 
 from chikasui.core.models import GridDefinition
 from chikasui.gui.dialogs.grid_georeference import (
     GridGeoreferenceDialog,
+)
+from chikasui.readers.georeference import (
+    VisualModflowGeoreference,
 )
 
 
@@ -211,3 +216,70 @@ def test_invalid_extent_preview_shows_error(
     dialog._update_extent_preview()
 
     assert "X origin must be a number" in dialog.proposed_extent_edit.text()
+
+
+def test_load_mfw_displays_crs_name(
+    qtbot,
+    tmp_path,
+    monkeypatch,
+):
+    mfw_path = tmp_path / "kadena.mfw"
+
+    monkeypatch.setattr(
+        QFileDialog,
+        "getOpenFileName",
+        lambda *args, **kwargs: (
+            str(mfw_path),
+            "",
+        ),
+    )
+
+    georeference = VisualModflowGeoreference(
+        mfw_path=mfw_path,
+        xorigin=22263.840971255,
+        yorigin=44858.956901789,
+        zorigin=-0.0005,
+        rotation=75.0,
+        prj_path=(tmp_path / "kadena.prj"),
+        crs_wkt=CRS.from_epsg(6683).to_wkt(),
+    )
+
+    monkeypatch.setattr(
+        ("chikasui.gui.dialogs.grid_georeference.load_visual_modflow_georeference"),
+        lambda path: georeference,
+    )
+
+    grid = make_grid()
+
+    dialog = GridGeoreferenceDialog(
+        grid=grid,
+        original_grid=grid,
+    )
+    qtbot.addWidget(dialog)
+
+    dialog.load_mfw()
+
+    assert dialog.crs_edit.text() == ("EPSG:6683")
+    assert dialog._loaded_crs_definition is not None
+
+
+def test_dialog_reopened_with_wkt_uses_short_crs_name(
+    qtbot,
+):
+    crs_wkt = CRS.from_epsg(6683).to_wkt()
+
+    grid = make_grid(crs=crs_wkt)
+
+    dialog = GridGeoreferenceDialog(
+        grid=grid,
+        original_grid=grid,
+    )
+    qtbot.addWidget(dialog)
+
+    assert dialog.crs_edit.text() == ("EPSG:6683")
+    assert dialog._loaded_crs_definition == crs_wkt
+    assert not dialog.crs_edit.isModified()
+
+    proposed = dialog.proposed_grid()
+
+    assert proposed.crs == crs_wkt

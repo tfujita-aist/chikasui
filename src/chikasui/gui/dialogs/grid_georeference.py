@@ -6,6 +6,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -17,6 +18,13 @@ from PySide6.QtWidgets import (
 )
 
 from chikasui.core.models import GridDefinition
+from chikasui.readers.georeference import (
+    GeoreferenceLoadError,
+    load_visual_modflow_georeference,
+)
+from chikasui.spatial.transform import (
+    crs_display_name,
+)
 
 
 class GridGeoreferenceDialog(QDialog):
@@ -39,6 +47,7 @@ class GridGeoreferenceDialog(QDialog):
 
         self.grid = grid
         self.original_grid = original_grid
+        self._loaded_crs_definition: str | None = None
 
         self._build_ui()
         self._load_grid_values(self.grid)
@@ -112,9 +121,11 @@ class GridGeoreferenceDialog(QDialog):
 
         control_row = QHBoxLayout()
 
+        self.load_mfw_button = QPushButton("Load MFW...")
         self.reset_button = QPushButton("Reset from Model")
         self.preview_button = QPushButton("Update Preview")
 
+        control_row.addWidget(self.load_mfw_button)
         control_row.addWidget(self.reset_button)
         control_row.addWidget(self.preview_button)
         control_row.addStretch(1)
@@ -124,6 +135,7 @@ class GridGeoreferenceDialog(QDialog):
         self.button_box = QDialogButtonBox(QDialogButtonBox.Apply | QDialogButtonBox.Close)
         root_layout.addWidget(self.button_box)
 
+        self.load_mfw_button.clicked.connect(self.load_mfw)
         self.reset_button.clicked.connect(self.reset_from_model)
         self.preview_button.clicked.connect(self._update_extent_preview)
         self.button_box.button(QDialogButtonBox.Apply).clicked.connect(self.apply_changes)
@@ -133,7 +145,18 @@ class GridGeoreferenceDialog(QDialog):
         self,
         grid: GridDefinition,
     ) -> None:
-        self.crs_edit.setText(grid.crs or "")
+        self._loaded_crs_definition = grid.crs
+
+        if grid.crs is None:
+            self.crs_edit.clear()
+            self.crs_edit.setToolTip("")
+        else:
+            self.crs_edit.setText(crs_display_name(grid.crs))
+            self.crs_edit.setToolTip(grid.crs)
+
+        self.crs_edit.setModified(False)
+        self.crs_edit.setCursorPosition(0)
+
         self.xorigin_edit.setText(_format_number(grid.xorigin))
         self.yorigin_edit.setText(_format_number(grid.yorigin))
         self.rotation_edit.setText(_format_number(grid.angrot))
@@ -144,6 +167,7 @@ class GridGeoreferenceDialog(QDialog):
         *,
         field_name: str,
     ) -> float:
+        """Read one finite floating-point value from a line edit."""
         text = edit.text().strip()
 
         if not text:
@@ -177,7 +201,17 @@ class GridGeoreferenceDialog(QDialog):
         )
 
         crs_text = self.crs_edit.text().strip()
-        crs = crs_text or None
+
+        if not crs_text:
+            crs = None
+        elif (
+            not self.crs_edit.isModified()
+            and self._loaded_crs_definition is not None
+            and crs_text == crs_display_name(self._loaded_crs_definition)
+        ):
+            crs = self._loaded_crs_definition
+        else:
+            crs = crs_text
 
         return self.grid.with_spatial_reference(
             xorigin=xorigin,
@@ -215,9 +249,43 @@ class GridGeoreferenceDialog(QDialog):
             return
 
         self.grid = updated
-        self._load_grid_values(updated)
+        self._loaded_crs_definition = updated.crs
+        self.crs_edit.setModified(False)
         self._update_extent_preview()
         self.grid_applied.emit(updated)
+
+    def load_mfw(self) -> None:
+        """Load spatial-reference values from MFW and PRJ files."""
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open Visual MODFLOW georeference",
+            "",
+            ("Visual MODFLOW workspace files (*.mfw *.MFW);;All files (*)"),
+        )
+
+        if not path:
+            return
+
+        try:
+            georeference = load_visual_modflow_georeference(path)
+        except GeoreferenceLoadError as exc:
+            QMessageBox.warning(
+                self,
+                "Could not load georeference",
+                str(exc),
+            )
+            return
+
+        self._loaded_crs_definition = georeference.crs
+        self.crs_edit.setText(georeference.crs_display_name)
+        self.crs_edit.setToolTip(georeference.crs or "")
+        self.crs_edit.setModified(False)
+        self.crs_edit.setCursorPosition(0)
+        self.xorigin_edit.setText(_format_number(georeference.xorigin))
+        self.yorigin_edit.setText(_format_number(georeference.yorigin))
+        self.rotation_edit.setText(_format_number(georeference.rotation))
+
+        self._update_extent_preview()
 
     def reset_from_model(self) -> None:
         """Restore spatial values originally loaded from the model."""

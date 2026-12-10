@@ -22,6 +22,7 @@ from chikasui.spatial.tile_mosaic import (
 from chikasui.spatial.transform import (
     WEB_MERCATOR_CRS,
     CoordinateTransformError,
+    crs_display_name,
     transform_grid_centers,
     transform_grid_edges,
 )
@@ -169,7 +170,7 @@ class MapCanvas(FigureCanvasQTAgg):
                 edge_coordinates = grid.edge_coordinates
                 center_coordinates = grid.center_coordinates
                 display_extent = grid.extent
-                axis_crs = grid.crs
+                axis_crs = crs_display_name(grid.crs) if grid.crs is not None else None
             else:
                 try:
                     edge_coordinates = transform_grid_edges(

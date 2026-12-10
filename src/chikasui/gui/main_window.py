@@ -66,6 +66,7 @@ from chikasui.spatial.tiles import (
 from chikasui.spatial.transform import (
     WEB_MERCATOR_CRS,
     CoordinateTransformError,
+    crs_display_name,
     transform_grid_extent,
 )
 from chikasui.visualization.color_scale_library import (
@@ -1751,7 +1752,7 @@ class MainWindow(QMainWindow):
         self.grid_shape_label.setText(
             f"{grid.nlay} layer(s), {grid.nrow} row(s), {grid.ncol} column(s)"
         )
-        self.grid_crs_label.setText(grid.crs if grid.crs is not None else "Not defined")
+        self.grid_crs_label.setText(crs_display_name(grid.crs))
         self.grid_origin_label.setText(f"X={grid.xorigin:g}, Y={grid.yorigin:g}")
         self.grid_rotation_label.setText(f"{grid.angrot:g}°")
 

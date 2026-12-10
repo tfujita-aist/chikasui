@@ -4,6 +4,7 @@ from matplotlib.collections import QuadMesh
 from matplotlib.font_manager import (
     FontProperties,
 )
+from pyproj import CRS
 
 from chikasui.core.models import GridDefinition
 from chikasui.gui.map_canvas import (
@@ -903,3 +904,39 @@ def test_background_attribution_falls_back_to_english(
     text_values = [text.get_text() for text in canvas.axes.texts]
 
     assert FALLBACK_ATTRIBUTION in (text_values)
+
+
+def test_model_coordinate_labels_use_short_crs_name(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    crs_wkt = CRS.from_epsg(6683).to_wkt()
+
+    grid = GridDefinition(
+        nlay=1,
+        nrow=2,
+        ncol=2,
+        delr=np.array([10.0, 10.0]),
+        delc=np.array([10.0, 10.0]),
+        top=np.zeros((2, 2)),
+        botm=np.zeros((1, 2, 2)),
+        crs=crs_wkt,
+    )
+
+    canvas.show_array(
+        np.arange(
+            4,
+            dtype=float,
+        ).reshape(2, 2),
+        title="Short CRS labels",
+        contours=False,
+        grid=grid,
+    )
+
+    assert canvas.axes.get_xlabel() == "X (EPSG:6683)"
+    assert canvas.axes.get_ylabel() == "Y (EPSG:6683)"
+
+    assert "PROJCRS[" not in (canvas.axes.get_xlabel())
+    assert "PROJCRS[" not in (canvas.axes.get_ylabel())
