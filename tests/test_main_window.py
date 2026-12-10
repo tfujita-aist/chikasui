@@ -523,6 +523,7 @@ def test_clear_model_grid(
     window.model_grid_model_name = "gwf_model"
     window.clear_grid_action.setEnabled(True)
     window.background_mosaic = make_background_mosaic()
+    window.grid_diagnostics_action.setEnabled(True)
 
     refresh_calls = []
 
@@ -544,6 +545,7 @@ def test_clear_model_grid(
     assert refresh_calls == [True]
     assert window.background_mosaic is None
     assert not (window.refresh_background_button.isEnabled())
+    assert not (window.grid_diagnostics_action.isEnabled())
 
 
 def test_refresh_view_passes_model_grid(
@@ -776,3 +778,32 @@ def test_refresh_view_passes_background(
 
     assert kwargs["background"] is mosaic
     assert kwargs["background_opacity"] == pytest.approx(0.65)
+
+
+def test_grid_diagnostics_action_starts_disabled(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert not (window.grid_diagnostics_action.isEnabled())
+
+
+def test_show_grid_diagnostics_writes_run_log(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    window.model_grid = make_grid()
+    window.model_grid_path = Path("/tmp/model.mfn")
+    window.grid_diagnostics_action.setEnabled(True)
+
+    window.show_grid_diagnostics()
+
+    log_text = window.log.toPlainText()
+
+    assert "Model grid diagnostics" in log_text
+    assert "World corners:" in log_text
+    assert "Selected cell centers:" in log_text
+    assert window.tabs.currentWidget() is window.log

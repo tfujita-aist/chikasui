@@ -366,3 +366,26 @@ def _crs_to_string(
         text = str(crs).strip()
 
     return text or None
+
+
+def load_flopy_model_grid(
+    path: str | Path,
+    *,
+    model_name: str | None = None,
+):
+    """Load and return the underlying FloPy model grid."""
+    file_path = Path(path).expanduser()
+
+    if not file_path.is_file():
+        raise GridLoadError(f"Model file does not exist: {file_path}")
+
+    if file_path.name.casefold() == "mfsim.nam":
+        return _load_mf6_model_grid(
+            file_path,
+            model_name=model_name,
+        )
+
+    return _load_classic_model_grid(
+        file_path,
+        version=_classic_model_version(file_path),
+    )

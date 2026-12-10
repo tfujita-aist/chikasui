@@ -46,6 +46,9 @@ from chikasui.readers.modpath import (
     EndpointResult,
     PathlineResult,
 )
+from chikasui.spatial.grid_diagnostics import (
+    build_grid_diagnostic_report,
+)
 from chikasui.spatial.tile_mosaic import (
     TileMosaic,
     TileMosaicError,
@@ -67,6 +70,7 @@ from chikasui.spatial.transform import (
     WEB_MERCATOR_CRS,
     CoordinateTransformError,
     crs_display_name,
+    transform_coordinates,
     transform_grid_extent,
 )
 from chikasui.visualization.color_scale_library import (
@@ -795,6 +799,13 @@ class MainWindow(QMainWindow):
         self.georeference_grid_action.setEnabled(False)
         self.georeference_grid_action.triggered.connect(self.open_grid_georeference)
         self.main_toolbar.addAction(self.georeference_grid_action)
+        self.grid_diagnostics_action = QAction(
+            "Grid Diagnostics",
+            self,
+        )
+        self.grid_diagnostics_action.setEnabled(False)
+        self.grid_diagnostics_action.triggered.connect(self.show_grid_diagnostics)
+        self.main_toolbar.addAction(self.grid_diagnostics_action)
         self.clear_grid_action = QAction(
             "Clear Model Grid",
             self,
@@ -1574,6 +1585,7 @@ class MainWindow(QMainWindow):
         self.model_grid_model_name = model_name
 
         self.georeference_grid_action.setEnabled(True)
+        self.grid_diagnostics_action.setEnabled(True)
         self.clear_grid_action.setEnabled(True)
         self.refresh_background_button.setEnabled(
             self._selected_background_key() != BACKGROUND_NONE_KEY
@@ -1756,6 +1768,79 @@ class MainWindow(QMainWindow):
         self.grid_origin_label.setText(f"X={grid.xorigin:g}, Y={grid.yorigin:g}")
         self.grid_rotation_label.setText(f"{grid.angrot:g}°")
 
+    def show_grid_diagnostics(self) -> None:
+        """Write model-grid and current-array diagnostics to the Run log."""
+        if self.model_grid is None:
+            self.statusBar().showMessage(
+                "No model grid is loaded.",
+                5000,
+            )
+            return
+
+        report = build_grid_diagnostic_report(
+            self.model_grid,
+            source_path=self.model_grid_path,
+        )
+
+        lines = [report.text]
+
+        if self.current_array is not None:
+            values = np.asarray(
+                self.current_array,
+                dtype=float,
+            )
+            valid_mask = np.isfinite(values)
+
+            if valid_mask.any():
+                masked_values = np.where(
+                    valid_mask,
+                    values,
+                    -np.inf,
+                )
+                row, column = np.unravel_index(
+                    np.argmax(masked_values),
+                    values.shape,
+                )
+                maximum = float(values[row, column])
+                world_x, world_y = self.model_grid.cell_center(
+                    int(row),
+                    int(column),
+                )
+
+                lines.extend(
+                    [
+                        "",
+                        "Current array diagnostics",
+                        "-------------------------",
+                        (f"Array shape: {values.shape}"),
+                        (f"Maximum value: {maximum:.15g}"),
+                        (f"Maximum cell: row={row}, column={column}"),
+                        (f"Maximum cell center: X={world_x:.15g}, Y={world_y:.15g}"),
+                    ]
+                )
+
+                if self.model_grid.crs is not None:
+                    longitude, latitude = transform_coordinates(
+                        world_x,
+                        world_y,
+                        source_crs=(self.model_grid.crs),
+                        target_crs="EPSG:4326",
+                    )
+
+                    lines.append(
+                        "Maximum cell geographic: "
+                        f"longitude={float(longitude):.9f}, "
+                        f"latitude={float(latitude):.9f}"
+                    )
+
+        self.log.setPlainText("\n".join(lines))
+        self.tabs.setCurrentWidget(self.log)
+
+        self.statusBar().showMessage(
+            "Model grid diagnostics written to Run log.",
+            5000,
+        )
+
     def clear_model_grid(self) -> None:
         """Remove the active model grid and use row/column axes."""
         self.model_grid = None
@@ -1765,6 +1850,7 @@ class MainWindow(QMainWindow):
         self.background_mosaic = None
 
         self.georeference_grid_action.setEnabled(False)
+        self.grid_diagnostics_action.setEnabled(False)
         self.clear_grid_action.setEnabled(False)
         self.refresh_background_button.setEnabled(False)
         self._update_grid_labels()
