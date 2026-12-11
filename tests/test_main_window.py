@@ -9,7 +9,6 @@ from PySide6.QtWidgets import QMessageBox
 
 from chikasui.core.models import GridDefinition
 from chikasui.gui.main_window import (
-    BACKGROUND_GSI_STANDARD_KEY,
     BACKGROUND_NONE_KEY,
     MainWindow,
 )
@@ -24,7 +23,7 @@ from chikasui.spatial.tile_mosaic import (
     TileMosaic,
 )
 from chikasui.spatial.tile_provider import (
-    GSI_STANDARD_PROVIDER,
+    TileProvider,
 )
 from chikasui.spatial.tiles import (
     TileRange,
@@ -66,6 +65,33 @@ def make_grid(
     )
 
 
+TEST_BACKGROUND_PROVIDER = TileProvider(
+    id="test-provider",
+    name="Test Provider",
+    url_template=("https://example.com/{z}/{x}/{y}.png"),
+    minimum_zoom=0,
+    maximum_zoom=22,
+    attribution="Test attribution",
+    terms_url="https://example.com/terms",
+    image_format="png",
+)
+
+
+def add_test_background_provider(
+    window: MainWindow,
+) -> None:
+    """Register the test tile provider in one MainWindow."""
+    provider = TEST_BACKGROUND_PROVIDER
+
+    window.tile_providers[provider.id] = provider
+
+    if window.background_combo.findData(provider.id) < 0:
+        window.background_combo.addItem(
+            provider.name,
+            provider.id,
+        )
+
+
 def make_background_mosaic() -> TileMosaic:
     tile_range = TileRange(
         zoom=5,
@@ -85,7 +111,7 @@ def make_background_mosaic() -> TileMosaic:
         image=image,
         extent=tile_range_extent(tile_range),
         tile_range=tile_range,
-        provider=(GSI_STANDARD_PROVIDER),
+        provider=(TEST_BACKGROUND_PROVIDER),
     )
 
 
@@ -681,18 +707,23 @@ def test_background_selection_updates_controls(
     window = MainWindow()
     qtbot.addWidget(window)
 
-    gsi_index = window.background_combo.findData(BACKGROUND_GSI_STANDARD_KEY)
-    window.background_combo.setCurrentIndex(gsi_index)
+    add_test_background_provider(window)
+
+    provider_index = window.background_combo.findData(TEST_BACKGROUND_PROVIDER.id)
+    assert provider_index >= 0
+
+    window.background_combo.setCurrentIndex(provider_index)
 
     assert window.background_opacity_spin.isEnabled()
     assert not (window.refresh_background_button.isEnabled())
 
     window.model_grid = make_grid()
-    window._on_background_changed(gsi_index)
+    window._on_background_changed(provider_index)
 
     assert window.refresh_background_button.isEnabled()
 
     none_index = window.background_combo.findData(BACKGROUND_NONE_KEY)
+
     window.background_mosaic = make_background_mosaic()
     window.background_combo.setCurrentIndex(none_index)
 
@@ -707,11 +738,15 @@ def test_refresh_background_map_applies_mosaic(
     window = MainWindow()
     qtbot.addWidget(window)
 
+    add_test_background_provider(window)
+
     window.model_grid = make_grid()
     mosaic = make_background_mosaic()
 
-    gsi_index = window.background_combo.findData(BACKGROUND_GSI_STANDARD_KEY)
-    window.background_combo.setCurrentIndex(gsi_index)
+    provider_index = window.background_combo.findData(TEST_BACKGROUND_PROVIDER.id)
+    assert provider_index >= 0
+
+    window.background_combo.setCurrentIndex(provider_index)
 
     monkeypatch.setattr(
         window,
@@ -739,6 +774,9 @@ def test_refresh_view_passes_background(
 ):
     window = MainWindow()
     qtbot.addWidget(window)
+
+    add_test_background_provider(window)
+
     window._apply_default_display_settings()
 
     grid = make_grid()
@@ -753,8 +791,10 @@ def test_refresh_view_passes_background(
         ).reshape(1, 2, 3)
     )
 
-    gsi_index = window.background_combo.findData(BACKGROUND_GSI_STANDARD_KEY)
-    window.background_combo.setCurrentIndex(gsi_index)
+    provider_index = window.background_combo.findData(TEST_BACKGROUND_PROVIDER.id)
+    assert provider_index >= 0
+
+    window.background_combo.setCurrentIndex(provider_index)
     window.background_opacity_spin.setValue(65)
 
     window.time_combo.clear()
@@ -967,3 +1007,58 @@ def test_cell_status_preserves_no_data_display(
     message = window.statusBar().currentMessage()
 
     assert "Value=No data" in message
+
+
+def test_background_combo_loads_configured_providers(
+    qtbot,
+    tmp_path,
+    monkeypatch,
+):
+    path = tmp_path / "tile_providers.json"
+
+    path.write_text(
+        """
+        {
+          "providers": [
+            {
+              "id": "test-provider",
+              "name": "Test Provider",
+              "url_template": "https://example.com/{z}/{x}/{y}.png",
+              "minimum_zoom": 0,
+              "maximum_zoom": 20,
+              "tile_size": 256,
+              "image_format": "png",
+              "attribution": "Test",
+              "terms_url": "https://example.com/terms"
+            }
+          ]
+        }
+        """,
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv(
+        "CHIKASUI_TILE_PROVIDERS",
+        str(path),
+    )
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert window.background_combo.findData("test-provider") >= 0
+
+
+def test_background_combo_has_only_none_without_configuration(
+    qtbot,
+    monkeypatch,
+):
+    monkeypatch.delenv(
+        "CHIKASUI_TILE_PROVIDERS",
+        raising=False,
+    )
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert window.background_combo.count() == 1
+    assert window.background_combo.itemData(0) == BACKGROUND_NONE_KEY

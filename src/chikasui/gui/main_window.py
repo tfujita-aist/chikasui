@@ -58,10 +58,11 @@ from chikasui.spatial.tile_mosaic import (
     fetch_tile_mosaic,
 )
 from chikasui.spatial.tile_provider import (
-    GSI_STANDARD_PROVIDER,
     TileCache,
+    TileProvider,
     TileProviderError,
     default_tile_cache_root,
+    load_tile_providers,
 )
 from chikasui.spatial.tiles import (
     TileCalculationError,
@@ -122,7 +123,6 @@ DEFAULT_CONTOUR_OPACITY = 75
 DEFAULT_MASK_NO_DATA = True
 DEFAULT_NO_DATA_VALUE = -999.0
 BACKGROUND_NONE_KEY = "none"
-BACKGROUND_GSI_STANDARD_KEY = GSI_STANDARD_PROVIDER.id
 DEFAULT_BACKGROUND_KEY = BACKGROUND_NONE_KEY
 DEFAULT_BACKGROUND_OPACITY = 100
 
@@ -156,6 +156,16 @@ class MainWindow(QMainWindow):
         self.model_grid_path: Path | None = None
         self.model_grid_model_name: str | None = None
         self.background_mosaic: TileMosaic | None = None
+        self.tile_provider_error: str | None = None
+        try:
+            loaded_providers = load_tile_providers()
+        except TileProviderError as exc:
+            loaded_providers = ()
+            self.tile_provider_error = str(exc)
+        self.tile_providers: dict[
+            str,
+            TileProvider,
+        ] = {provider.id: provider for provider in loaded_providers}
         self.tile_cache = TileCache(default_tile_cache_root())
         self.color_scale_library = ColorScaleLibrary()
         self._active_custom_scale_id: str | None = None
@@ -172,6 +182,11 @@ class MainWindow(QMainWindow):
         self._build_actions()
         self._restore_window_state()
         self._restore_display_state()
+        if self.tile_provider_error:
+            self.statusBar().showMessage(
+                self.tile_provider_error,
+                10000,
+            )
 
     @staticmethod
     def _create_value_spinbox() -> QDoubleSpinBox:
@@ -623,10 +638,11 @@ class MainWindow(QMainWindow):
             "None",
             BACKGROUND_NONE_KEY,
         )
-        self.background_combo.addItem(
-            GSI_STANDARD_PROVIDER.name,
-            BACKGROUND_GSI_STANDARD_KEY,
-        )
+        for provider in self.tile_providers.values():
+            self.background_combo.addItem(
+                provider.name,
+                provider.id,
+            )
         self.background_combo.currentIndexChanged.connect(self._on_background_changed)
         self.background_opacity_spin = QSpinBox()
         self.background_opacity_spin.setRange(
@@ -1356,6 +1372,12 @@ class MainWindow(QMainWindow):
 
         return BACKGROUND_NONE_KEY
 
+    def _selected_tile_provider(
+        self,
+    ) -> TileProvider | None:
+        """Return the selected tile provider."""
+        return self.tile_providers.get(self._selected_background_key())
+
     def _on_background_changed(
         self,
         _index: int,
@@ -1465,10 +1487,9 @@ class MainWindow(QMainWindow):
         if self.model_grid is None:
             raise ValueError("A model grid is required.")
 
-        provider_key = self._selected_background_key()
-
-        if provider_key != BACKGROUND_GSI_STANDARD_KEY:
-            raise ValueError(f"Unsupported background-map provider: {provider_key}")
+        provider = self._selected_tile_provider()
+        if provider is None:
+            raise ValueError("No valid background-map provider is selected.")
 
         extent = transform_grid_extent(
             self.model_grid,
@@ -1488,9 +1509,9 @@ class MainWindow(QMainWindow):
             extent,
             viewport_width=viewport_width,
             viewport_height=viewport_height,
-            minimum_zoom=(GSI_STANDARD_PROVIDER.minimum_zoom),
-            maximum_zoom=(GSI_STANDARD_PROVIDER.maximum_zoom),
-            tile_size=(GSI_STANDARD_PROVIDER.tile_size),
+            minimum_zoom=provider.minimum_zoom,
+            maximum_zoom=provider.maximum_zoom,
+            tile_size=provider.tile_size,
         )
 
         try:
@@ -1503,7 +1524,7 @@ class MainWindow(QMainWindow):
             # The calculated zoom should normally fit the viewport.
             # If a highly distorted CRS still exceeds the limit,
             # reduce detail until the tile count is acceptable.
-            while zoom > GSI_STANDARD_PROVIDER.minimum_zoom:
+            while zoom > provider.minimum_zoom:
                 zoom -= 1
 
                 try:
@@ -1521,7 +1542,7 @@ class MainWindow(QMainWindow):
 
         return fetch_tile_mosaic(
             tile_range,
-            provider=GSI_STANDARD_PROVIDER,
+            provider=provider,
             cache=self.tile_cache,
             allow_partial=True,
         )

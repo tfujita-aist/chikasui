@@ -1,0 +1,37 @@
+{
+  "providers": [
+    {
+      "id": "gsi-standard",
+      "name": "GSI Standard Map",
+      "url_template": "https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png",
+      "minimum_zoom": 5,
+      "maximum_zoom": 18,
+      "tile_size": 256,
+      "image_format": "png",
+      "attribution": "出典：国土地理院ウェブサイト",
+      "terms_url": "https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html"
+    },
+    {
+      "id": "gsi-seamless-photo",
+      "name": "GSI Seamless Photo",
+      "url_template": "https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg",
+      "minimum_zoom": 2,
+      "maximum_zoom": 18,
+      "tile_size": 256,
+      "image_format": "jpeg",
+      "attribution": "出典：国土地理院ウェブサイト",
+      "terms_url": "https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html"
+    },
+    {
+      "id": "gsi-pale",
+      "name": "GSI Pale Map",
+      "url_template": "https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png",
+      "minimum_zoom": 5,
+      "maximum_zoom": 18,
+      "tile_size": 256,
+      "image_format": "png",
+      "attribution": "出典：国土地理院ウェブサイト",
+      "terms_url": "https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html"
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+import json
 import os
-import struct
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +11,8 @@ from urllib.request import (
     Request,
     urlopen,
 )
+
+from PySide6.QtGui import QImage
 
 from chikasui.spatial.tiles import (
     DEFAULT_TILE_SIZE,
@@ -24,7 +26,15 @@ DEFAULT_REQUEST_TIMEOUT = 15.0
 DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024
 DEFAULT_USER_AGENT = "Chikasui/0.1 (model-result visualization)"
 
-GSI_TERMS_URL = "https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html"
+TILE_PROVIDER_CONFIG_ENV = "CHIKASUI_TILE_PROVIDERS"
+
+SUPPORTED_IMAGE_FORMATS = frozenset(
+    {
+        "png",
+        "jpeg",
+        "jpg",
+    }
+)
 
 
 class TileProviderError(ValueError):
@@ -85,7 +95,7 @@ class TileProvider:
     maximum_zoom: int
     attribution: str
     terms_url: str
-    image_suffix: str = ".png"
+    image_format: str = "png"
     tile_size: int = DEFAULT_TILE_SIZE
 
     def __post_init__(self) -> None:
@@ -117,8 +127,35 @@ class TileProvider:
         if self.tile_size <= 0:
             raise TileProviderError("Tile size must be greater than zero.")
 
-        if not self.image_suffix.startswith("."):
-            raise TileProviderError("Image suffix must start with a period.")
+        normalized_format = self.image_format.strip().casefold()
+
+        if normalized_format == "jpg":
+            normalized_format = "jpeg"
+
+        if normalized_format not in SUPPORTED_IMAGE_FORMATS:
+            raise TileProviderError("Tile image format must be png, jpeg, or jpg.")
+
+        object.__setattr__(
+            self,
+            "image_format",
+            normalized_format,
+        )
+
+    @property
+    def image_suffix(self) -> str:
+        """Return the cache-file suffix for this provider."""
+        if self.image_format == "jpeg":
+            return ".jpg"
+
+        return ".png"
+
+    @property
+    def accept_header(self) -> str:
+        """Return the HTTP Accept value for this provider."""
+        if self.image_format == "jpeg":
+            return "image/jpeg"
+
+        return "image/png"
 
     def url_for(
         self,
@@ -140,15 +177,141 @@ class TileProvider:
         )
 
 
-GSI_STANDARD_PROVIDER = TileProvider(
-    id="gsi-standard",
-    name="GSI Standard Map",
-    url_template=("https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png"),
-    minimum_zoom=5,
-    maximum_zoom=18,
-    attribution="出典：国土地理院ウェブサイト",
-    terms_url=GSI_TERMS_URL,
-)
+def tile_provider_config_path(
+    path: str | Path | None = None,
+) -> Path | None:
+    """
+    Resolve an optional tile-provider JSON path.
+
+    An explicit path takes priority over
+    CHIKASUI_TILE_PROVIDERS.
+    """
+    if path is not None:
+        return Path(path).expanduser().resolve()
+
+    environment_path = os.environ.get(TILE_PROVIDER_CONFIG_ENV)
+
+    if not environment_path:
+        return None
+
+    return Path(environment_path).expanduser().resolve()
+
+
+def load_tile_providers(
+    path: str | Path | None = None,
+) -> tuple[TileProvider, ...]:
+    """Load tile-provider definitions from an optional JSON file."""
+    config_path = tile_provider_config_path(path)
+
+    if config_path is None:
+        return ()
+
+    if not config_path.is_file():
+        raise TileProviderError(f"Tile-provider configuration does not exist: {config_path}")
+
+    try:
+        payload = json.loads(config_path.read_text(encoding="utf-8-sig"))
+    except OSError as exc:
+        raise TileProviderError(
+            f"Could not read tile-provider configuration: {config_path}"
+        ) from exc
+    except json.JSONDecodeError as exc:
+        raise TileProviderError(
+            f"Invalid tile-provider JSON at line {exc.lineno}, column {exc.colno}: {exc.msg}"
+        ) from exc
+
+    if not isinstance(payload, dict):
+        raise TileProviderError("Tile-provider configuration must be a JSON object.")
+
+    definitions = payload.get("providers")
+
+    if not isinstance(
+        definitions,
+        list,
+    ):
+        raise TileProviderError('Tile-provider configuration must contain a "providers" array.')
+
+    providers: list[TileProvider] = []
+    provider_ids: set[str] = set()
+
+    for index, definition in enumerate(
+        definitions,
+        start=1,
+    ):
+        provider = _tile_provider_from_json(
+            definition,
+            index=index,
+        )
+
+        if provider.id in provider_ids:
+            raise TileProviderError(
+                f'Tile-provider configuration contains duplicate ID "{provider.id}".'
+            )
+
+        provider_ids.add(provider.id)
+        providers.append(provider)
+
+    return tuple(providers)
+
+
+def _tile_provider_from_json(
+    definition: object,
+    *,
+    index: int,
+) -> TileProvider:
+    if not isinstance(
+        definition,
+        dict,
+    ):
+        raise TileProviderError(f"Tile-provider entry {index} must be an object.")
+
+    required_text_fields = (
+        "id",
+        "name",
+        "url_template",
+        "attribution",
+        "terms_url",
+        "image_format",
+    )
+
+    values: dict[str, str] = {}
+
+    for field_name in required_text_fields:
+        value = definition.get(field_name)
+
+        if not isinstance(value, str) or not value.strip():
+            raise TileProviderError(
+                f'Tile-provider entry {index} requires a non-empty "{field_name}" string.'
+            )
+
+        values[field_name] = os.path.expandvars(value.strip())
+
+    minimum_zoom = definition.get("minimum_zoom")
+    maximum_zoom = definition.get("maximum_zoom")
+    tile_size = definition.get(
+        "tile_size",
+        DEFAULT_TILE_SIZE,
+    )
+
+    for field_name, value in (
+        ("minimum_zoom", minimum_zoom),
+        ("maximum_zoom", maximum_zoom),
+        ("tile_size", tile_size),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise TileProviderError(f'Tile-provider entry {index} requires integer "{field_name}".')
+
+    return TileProvider(
+        id=values["id"],
+        name=values["name"],
+        url_template=(values["url_template"]),
+        minimum_zoom=minimum_zoom,
+        maximum_zoom=maximum_zoom,
+        attribution=(values["attribution"]),
+        terms_url=values["terms_url"],
+        image_format=(values["image_format"]),
+        tile_size=tile_size,
+    )
 
 
 @dataclass(frozen=True)
@@ -267,7 +430,7 @@ class TileCache:
             url,
             headers={
                 "User-Agent": self.user_agent,
-                "Accept": "image/png",
+                "Accept": provider.accept_header,
             },
             method="GET",
         )
@@ -304,12 +467,11 @@ class TileCache:
         *,
         provider: TileProvider,
     ) -> None:
-        with path.open("rb") as file_object:
-            header = file_object.read(24)
+        data = path.read_bytes()
 
-        _validate_png_header(
-            header,
-            expected_size=provider.tile_size,
+        _validate_image_data(
+            data,
+            provider=provider,
         )
 
     @staticmethod
@@ -318,9 +480,9 @@ class TileCache:
         *,
         provider: TileProvider,
     ) -> None:
-        _validate_png_header(
+        _validate_image_data(
             data,
-            expected_size=provider.tile_size,
+            provider=provider,
         )
 
     @staticmethod
@@ -382,40 +544,25 @@ def default_tile_cache_root() -> Path:
     return Path.home() / ".cache" / "chikasui" / "tiles"
 
 
-def _validate_png_header(
+def _validate_image_data(
     data: bytes,
     *,
-    expected_size: int,
+    provider: TileProvider,
 ) -> None:
-    """
-    Validate the PNG signature and IHDR dimensions.
+    """Decode and validate one raster tile."""
+    if not data:
+        raise InvalidTileImageError("Tile response is empty.")
 
-    Only the first 24 bytes are required:
-    signature, IHDR length/type, width, and height.
-    """
-    if len(data) < 24:
-        raise InvalidTileImageError("Tile data is too short to be a PNG.")
+    image = QImage.fromData(data)
 
-    if data[:8] != PNG_SIGNATURE:
-        raise InvalidTileImageError("Tile data does not have a PNG signature.")
+    if image.isNull():
+        raise InvalidTileImageError(f"Tile data could not be decoded as {provider.image_format}.")
 
-    chunk_length = struct.unpack(
-        ">I",
-        data[8:12],
-    )[0]
-    chunk_type = data[12:16]
-
-    if chunk_length != 13 or chunk_type != PNG_IHDR_CHUNK_TYPE:
-        raise InvalidTileImageError("Tile PNG does not start with a valid IHDR chunk.")
-
-    width, height = struct.unpack(
-        ">II",
-        data[16:24],
-    )
-
-    if width != expected_size or height != expected_size:
+    if image.width() != provider.tile_size or image.height() != provider.tile_size:
         raise InvalidTileImageError(
             "Tile image dimensions must be "
-            f"{expected_size} x {expected_size}; "
-            f"received {width} x {height}."
+            f"{provider.tile_size} x "
+            f"{provider.tile_size}; received "
+            f"{image.width()} x "
+            f"{image.height()}."
         )
