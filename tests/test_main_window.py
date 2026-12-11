@@ -1062,3 +1062,81 @@ def test_background_combo_has_only_none_without_configuration(
 
     assert window.background_combo.count() == 1
     assert window.background_combo.itemData(0) == BACKGROUND_NONE_KEY
+
+
+def test_result_summary_action_starts_disabled(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert not (window.result_summary_action.isEnabled())
+
+
+def test_show_result_summary_opens_dialog(
+    qtbot,
+    monkeypatch,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    window.result = FakeArrayResult(
+        np.arange(
+            6,
+            dtype=float,
+        ).reshape(
+            1,
+            2,
+            3,
+        )
+    )
+
+    window.result.metadata.path = Path("/tmp/result.ucn")
+    window.result.metadata.kind = "MT3D concentration"
+    window.result.metadata.label = "Concentration"
+    window.result.metadata.times = (0.0,)
+    window.result.metadata.shape = (
+        1,
+        2,
+        3,
+    )
+    window.result.metadata.precision = "single"
+
+    window.current_array = np.arange(
+        6,
+        dtype=float,
+    ).reshape(
+        2,
+        3,
+    )
+    window.time_combo.clear()
+    window.time_combo.addItem(
+        "0",
+        0.0,
+    )
+    window.layer_spin.setValue(1)
+
+    created = []
+
+    class FakeDialog:
+        def __init__(
+            self,
+            **kwargs,
+        ):
+            created.append(kwargs)
+
+        def exec(
+            self,
+        ):
+            return 0
+
+    monkeypatch.setattr(
+        ("chikasui.gui.main_window.ResultSummaryDialog"),
+        FakeDialog,
+    )
+
+    window.show_result_summary()
+
+    assert len(created) == 1
+    assert created[0]["current_layer"] == 1
+    assert created[0]["current_statistics"].valid_count == 6

@@ -34,6 +34,9 @@ from chikasui.gui.dialogs.color_scale_manager import (
 from chikasui.gui.dialogs.grid_georeference import (
     GridGeoreferenceDialog,
 )
+from chikasui.gui.dialogs.result_summary import (
+    ResultSummaryDialog,
+)
 from chikasui.gui.map_canvas import (
     CellInspection,
     MapCanvas,
@@ -48,6 +51,10 @@ from chikasui.readers.grid import (
 from chikasui.readers.modpath import (
     EndpointResult,
     PathlineResult,
+)
+from chikasui.results.summary import (
+    calculate_array_statistics,
+    calculate_result_file_summary,
 )
 from chikasui.spatial.grid_diagnostics import (
     build_grid_diagnostic_report,
@@ -151,6 +158,7 @@ class MainWindow(QMainWindow):
         self.settings = QSettings("Chikasui", "Chikasui")
         self.result = None
         self.current_array: np.ndarray | None = None
+        self.result_summary_cache = None
         self.model_grid: GridDefinition | None = None
         self.original_model_grid: GridDefinition | None = None
         self.model_grid_path: Path | None = None
@@ -725,13 +733,13 @@ class MainWindow(QMainWindow):
 
         self.mask_value_check = QCheckBox("Mask specified value")
         self.mask_value_check.setChecked(DEFAULT_MASK_NO_DATA)
-        self.mask_value_check.toggled.connect(self.refresh_view)
+        self.mask_value_check.toggled.connect(self._on_no_data_setting_changed)
 
         self.mask_value_spin = ScientificDoubleSpinBox()
         self.mask_value_spin.setDecimals(6)
         self.mask_value_spin.setRange(-1.0e30, 1.0e30)
         self.mask_value_spin.setValue(DEFAULT_NO_DATA_VALUE)
-        self.mask_value_spin.valueChanged.connect(self.refresh_view)
+        self.mask_value_spin.valueChanged.connect(self._on_no_data_setting_changed)
 
         self.export_button = QPushButton("Export current layer to CSV")
         self.export_button.clicked.connect(self.export_csv)
@@ -807,6 +815,13 @@ class MainWindow(QMainWindow):
         open_action = QAction("Open result", self)
         open_action.triggered.connect(self.open_file)
         self.main_toolbar.addAction(open_action)
+        self.result_summary_action = QAction(
+            "Result Summary...",
+            self,
+        )
+        self.result_summary_action.setEnabled(False)
+        self.result_summary_action.triggered.connect(self.show_result_summary)
+        self.main_toolbar.addAction(self.result_summary_action)
         self.open_grid_action = QAction(
             "Open Model Grid...",
             self,
@@ -1903,12 +1918,15 @@ class MainWindow(QMainWindow):
                 self.result.close()
             self.result = open_result(path)
             self.file_label.setText(Path(path).name)
+            self.result_summary_cache = None
             if isinstance(
                 self.result,
                 (PathlineResult, EndpointResult),
             ):
+                self.result_summary_action.setEnabled(False)
                 self._show_particle_summary()
                 return
+            self.result_summary_action.setEnabled(True)
             self.time_combo.clear()
             for value in self.result.metadata.times:
                 self.time_combo.addItem(f"{value:g}", value)
@@ -1922,6 +1940,8 @@ class MainWindow(QMainWindow):
         # The GUI boundary must convert unexpected reader failures into
         # a user-visible error instead of terminating the application.
         except Exception as exc:  # noqa: BLE001
+            self.result_summary_action.setEnabled(False)
+            self.result_summary_cache = None
             QMessageBox.critical(self, "Cannot open result", str(exc))
 
     def _show_cell_status(
@@ -1976,6 +1996,87 @@ class MainWindow(QMainWindow):
             return "Lon/Lat unavailable"
 
         return f"Lon={float(longitude):.8f}, Lat={float(latitude):.8f}"
+
+    def show_result_summary(
+        self,
+    ) -> None:
+        """Calculate and display summary statistics for the result."""
+        if self.result is None:
+            return
+
+        if isinstance(
+            self.result,
+            (
+                PathlineResult,
+                EndpointResult,
+            ),
+        ):
+            return
+
+        if self.current_array is None:
+            QMessageBox.information(
+                self,
+                "Result Summary",
+                ("No result layer is currently available for summarization."),
+            )
+            return
+
+        metadata = self.result.metadata
+        times = tuple(float(value) for value in metadata.times)
+
+        mask_value = self.mask_value_spin.value() if self.mask_value_check.isChecked() else None
+
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+
+        try:
+            if self.result_summary_cache is None:
+                self.result_summary_cache = calculate_result_file_summary(
+                    self.result,
+                    times=times,
+                    mask_value=mask_value,
+                )
+
+            current_statistics = calculate_array_statistics(
+                self.current_array,
+                mask_value=mask_value,
+            )
+        except (
+            OSError,
+            TypeError,
+            ValueError,
+        ) as exc:
+            QMessageBox.warning(
+                self,
+                "Could not summarize result",
+                str(exc),
+            )
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        current_time = float(self.time_combo.currentData()) if self.time_combo.count() else None
+
+        dialog = ResultSummaryDialog(
+            parent=self,
+            file_path=str(metadata.path),
+            kind=str(metadata.kind),
+            label=str(metadata.label),
+            precision=(metadata.precision),
+            shape=(metadata.shape),
+            file_summary=(self.result_summary_cache),
+            current_statistics=(current_statistics),
+            current_time=current_time,
+            current_layer=(self.layer_spin.value()),
+        )
+        dialog.exec()
+
+    def _on_no_data_setting_changed(
+        self,
+        _value,
+    ) -> None:
+        """Invalidate cached statistics after no-data changes."""
+        self.result_summary_cache = None
+        self.refresh_view()
 
     def refresh_view(self) -> None:
         if self.result is None or isinstance(
