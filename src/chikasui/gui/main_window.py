@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
@@ -95,6 +96,11 @@ from chikasui.visualization.colormaps import (
 from chikasui.visualization.settings import (
     ColorScaleSettings,
 )
+from chikasui.visualization.value_filter import (
+    ValueFilterMode,
+    ValueVisibilityFilter,
+    apply_value_visibility_filter,
+)
 
 WINDOW_STATE_VERSION = 1
 
@@ -132,6 +138,10 @@ DEFAULT_NO_DATA_VALUE = -999.0
 BACKGROUND_NONE_KEY = "none"
 DEFAULT_BACKGROUND_KEY = BACKGROUND_NONE_KEY
 DEFAULT_BACKGROUND_OPACITY = 100
+DEFAULT_VALUE_FILTER_ENABLED = False
+DEFAULT_VALUE_FILTER_MODE = ValueFilterMode.KEEP_INSIDE
+DEFAULT_VALUE_FILTER_MINIMUM = ""
+DEFAULT_VALUE_FILTER_MAXIMUM = ""
 
 SETTINGS_LIBRARY_PATH = "display/colorScaleLibraryPath"
 SETTINGS_COLORMAP_KEY = "display/colormapKey"
@@ -148,6 +158,10 @@ SETTINGS_MASK_NO_DATA = "display/maskNoData"
 SETTINGS_NO_DATA_VALUE = "display/noDataValue"
 SETTINGS_BACKGROUND_KEY = "display/backgroundMap"
 SETTINGS_BACKGROUND_OPACITY = "display/backgroundOpacity"
+SETTINGS_VALUE_FILTER_ENABLED = "display/valueFilterEnabled"
+SETTINGS_VALUE_FILTER_MODE = "display/valueFilterMode"
+SETTINGS_VALUE_FILTER_MINIMUM = "display/valueFilterMinimum"
+SETTINGS_VALUE_FILTER_MAXIMUM = "display/valueFilterMaximum"
 
 
 class MainWindow(QMainWindow):
@@ -299,6 +313,84 @@ class MainWindow(QMainWindow):
             min(maximum, converted),
         )
 
+    @staticmethod
+    def _optional_float_from_text(
+        text: str,
+        *,
+        field_name: str,
+    ) -> float | None:
+        """Read an optional finite floating-point value."""
+        stripped = text.strip()
+
+        if not stripped:
+            return None
+
+        try:
+            value = float(stripped)
+        except ValueError as exc:
+            raise ValueError(f"{field_name} must be a number or left blank.") from exc
+
+        if not np.isfinite(value):
+            raise ValueError(f"{field_name} must be finite.")
+
+        return value
+
+    def _current_value_filter(
+        self,
+    ) -> ValueVisibilityFilter:
+        """Build and validate the current visibility filter."""
+        minimum = self._optional_float_from_text(
+            self.value_filter_minimum_edit.text(),
+            field_name="Visible minimum",
+        )
+        maximum = self._optional_float_from_text(
+            self.value_filter_maximum_edit.text(),
+            field_name="Visible maximum",
+        )
+
+        mode_value = self.value_filter_mode_combo.currentData()
+
+        try:
+            mode = ValueFilterMode(mode_value)
+        except (
+            TypeError,
+            ValueError,
+        ) as exc:
+            raise ValueError("Invalid value-filter mode.") from exc
+
+        visibility_filter = ValueVisibilityFilter(
+            enabled=(self.value_filter_check.isChecked()),
+            mode=mode,
+            minimum=minimum,
+            maximum=maximum,
+        )
+        visibility_filter.validate()
+
+        return visibility_filter
+
+    def _on_value_filter_changed(
+        self,
+        _value,
+    ) -> None:
+        """Update controls and redraw after a filter-mode change."""
+        self._update_value_filter_controls()
+        self._commit_value_filter()
+
+    def _commit_value_filter(
+        self,
+    ) -> None:
+        """Validate and apply value-filter settings."""
+        try:
+            self._current_value_filter()
+        except ValueError as exc:
+            self.statusBar().showMessage(
+                str(exc),
+                5000,
+            )
+            return
+
+        self.refresh_view()
+
     def _update_color_range_controls(self) -> None:
         if self._active_custom_scale_id is not None:
             self.log_check.setEnabled(False)
@@ -316,6 +408,16 @@ class MainWindow(QMainWindow):
 
         # Linear tick intervals are not used in logarithmic mode.
         self.tick_interval_spin.setEnabled(manual_range and not logarithmic)
+
+    def _update_value_filter_controls(
+        self,
+    ) -> None:
+        """Enable range controls only when filtering is active."""
+        enabled = self.value_filter_check.isChecked()
+
+        self.value_filter_mode_combo.setEnabled(enabled)
+        self.value_filter_minimum_edit.setEnabled(enabled)
+        self.value_filter_maximum_edit.setEnabled(enabled)
 
     def _commit_color_range(self) -> None:
         """Validate and commit manually entered color limits."""
@@ -741,6 +843,30 @@ class MainWindow(QMainWindow):
         self.mask_value_spin.setValue(DEFAULT_NO_DATA_VALUE)
         self.mask_value_spin.valueChanged.connect(self._on_no_data_setting_changed)
 
+        self.mask_value_spin = ScientificDoubleSpinBox()
+        self.value_filter_check = QCheckBox("Enable")
+        self.value_filter_check.setChecked(DEFAULT_VALUE_FILTER_ENABLED)
+        self.value_filter_check.toggled.connect(self._on_value_filter_changed)
+
+        self.value_filter_mode_combo = QComboBox()
+        self.value_filter_mode_combo.addItem(
+            "Keep inside range",
+            ValueFilterMode.KEEP_INSIDE.value,
+        )
+        self.value_filter_mode_combo.addItem(
+            "Keep outside range",
+            ValueFilterMode.KEEP_OUTSIDE.value,
+        )
+        self.value_filter_mode_combo.currentIndexChanged.connect(self._on_value_filter_changed)
+
+        self.value_filter_minimum_edit = QLineEdit()
+        self.value_filter_minimum_edit.setPlaceholderText("No minimum")
+        self.value_filter_minimum_edit.editingFinished.connect(self._commit_value_filter)
+
+        self.value_filter_maximum_edit = QLineEdit()
+        self.value_filter_maximum_edit.setPlaceholderText("No maximum")
+        self.value_filter_maximum_edit.editingFinished.connect(self._commit_value_filter)
+
         self.export_button = QPushButton("Export current layer to CSV")
         self.export_button.clicked.connect(self.export_csv)
 
@@ -791,9 +917,26 @@ class MainWindow(QMainWindow):
         form.addRow("Contour opacity", self.contour_opacity_spin)
         form.addRow("No-data", self.mask_value_check)
         form.addRow("No-data value", self.mask_value_spin)
+        form.addRow(
+            "Value filter",
+            self.value_filter_check,
+        )
+        form.addRow(
+            "Filter mode",
+            self.value_filter_mode_combo,
+        )
+        form.addRow(
+            "Visible minimum",
+            self.value_filter_minimum_edit,
+        )
+        form.addRow(
+            "Visible maximum",
+            self.value_filter_maximum_edit,
+        )
         form.addRow(self.export_button)
 
         self._update_color_range_controls()
+        self._update_value_filter_controls()
 
         self.properties_dock = QDockWidget("Properties", self)
         self.properties_dock.setObjectName("propertiesDock")
@@ -1056,12 +1199,65 @@ class MainWindow(QMainWindow):
                 selected_key = f"{BUILTIN_COLORMAP_PREFIX}{DEFAULT_COLORMAP_NAME}"
 
             self._populate_colormap_combo(selected_key=selected_key)
+
+            value_filter_enabled = self._setting_as_bool(
+                self.settings.value(SETTINGS_VALUE_FILTER_ENABLED),
+                default=DEFAULT_VALUE_FILTER_ENABLED,
+            )
+
+            value_filter_mode = self.settings.value(
+                SETTINGS_VALUE_FILTER_MODE,
+                DEFAULT_VALUE_FILTER_MODE.value,
+            )
+
+            if value_filter_mode not in {mode.value for mode in ValueFilterMode}:
+                value_filter_mode = DEFAULT_VALUE_FILTER_MODE.value
+
+            value_filter_minimum = self.settings.value(
+                SETTINGS_VALUE_FILTER_MINIMUM,
+                DEFAULT_VALUE_FILTER_MINIMUM,
+            )
+            value_filter_maximum = self.settings.value(
+                SETTINGS_VALUE_FILTER_MAXIMUM,
+                DEFAULT_VALUE_FILTER_MAXIMUM,
+            )
+
+            if not isinstance(
+                value_filter_minimum,
+                str,
+            ):
+                value_filter_minimum = DEFAULT_VALUE_FILTER_MINIMUM
+
+            if not isinstance(
+                value_filter_maximum,
+                str,
+            ):
+                value_filter_maximum = DEFAULT_VALUE_FILTER_MAXIMUM
+
+            signals_were_blocked = self.value_filter_check.blockSignals(True)
+            self.value_filter_check.setChecked(value_filter_enabled)
+            self.value_filter_check.blockSignals(signals_were_blocked)
+
+            mode_index = self.value_filter_mode_combo.findData(value_filter_mode)
+
+            if mode_index < 0:
+                mode_index = self.value_filter_mode_combo.findData(DEFAULT_VALUE_FILTER_MODE.value)
+
+            if mode_index >= 0:
+                signals_were_blocked = self.value_filter_mode_combo.blockSignals(True)
+                self.value_filter_mode_combo.setCurrentIndex(mode_index)
+                self.value_filter_mode_combo.blockSignals(signals_were_blocked)
+
+            self.value_filter_minimum_edit.setText(value_filter_minimum)
+            self.value_filter_maximum_edit.setText(value_filter_maximum)
+
         finally:
             self._updating_color_controls = False
 
         self._on_colormap_changed(self.colormap_combo.currentIndex())
         self._update_color_range_controls()
         self._on_background_changed(self.background_combo.currentIndex())
+        self._update_value_filter_controls()
 
     def _restore_color_scale_library(
         self,
@@ -1168,6 +1364,22 @@ class MainWindow(QMainWindow):
         self.settings.setValue(
             SETTINGS_BACKGROUND_OPACITY,
             self.background_opacity_spin.value(),
+        )
+        self.settings.setValue(
+            SETTINGS_VALUE_FILTER_ENABLED,
+            self.value_filter_check.isChecked(),
+        )
+        self.settings.setValue(
+            SETTINGS_VALUE_FILTER_MODE,
+            self.value_filter_mode_combo.currentData(),
+        )
+        self.settings.setValue(
+            SETTINGS_VALUE_FILTER_MINIMUM,
+            self.value_filter_minimum_edit.text().strip(),
+        )
+        self.settings.setValue(
+            SETTINGS_VALUE_FILTER_MAXIMUM,
+            self.value_filter_maximum_edit.text().strip(),
         )
 
         self.settings.sync()
@@ -1307,11 +1519,28 @@ class MainWindow(QMainWindow):
             self.background_opacity_spin.blockSignals(signals_were_blocked)
             self.background_mosaic = None
 
+            signals_were_blocked = self.value_filter_check.blockSignals(True)
+            self.value_filter_check.setChecked(DEFAULT_VALUE_FILTER_ENABLED)
+            self.value_filter_check.blockSignals(signals_were_blocked)
+
+            default_mode_index = self.value_filter_mode_combo.findData(
+                DEFAULT_VALUE_FILTER_MODE.value
+            )
+
+            if default_mode_index >= 0:
+                signals_were_blocked = self.value_filter_mode_combo.blockSignals(True)
+                self.value_filter_mode_combo.setCurrentIndex(default_mode_index)
+                self.value_filter_mode_combo.blockSignals(signals_were_blocked)
+
+            self.value_filter_minimum_edit.setText(DEFAULT_VALUE_FILTER_MINIMUM)
+            self.value_filter_maximum_edit.setText(DEFAULT_VALUE_FILTER_MAXIMUM)
+
         finally:
             self._updating_color_controls = False
 
         self._update_color_range_controls()
         self._on_background_changed(self.background_combo.currentIndex())
+        self._update_value_filter_controls()
 
     def closeEvent(self, event) -> None:
         self._save_display_state()
@@ -2111,7 +2340,43 @@ class MainWindow(QMainWindow):
             no_data_value = self.mask_value_spin.value()
             view[np.isclose(view, no_data_value, rtol=0.0, atol=1.0e-6)] = np.nan
 
+        try:
+            visibility_filter = self._current_value_filter()
+        except ValueError as exc:
+            self.statusBar().showMessage(
+                str(exc),
+                5000,
+            )
+            return
+
+        view = apply_value_visibility_filter(
+            view,
+            visibility_filter,
+        )
+
         valid = view[np.isfinite(view)]
+
+        if valid.size == 0:
+            self.current_array = view
+
+            self.canvas.show_array(
+                view,
+                title=(
+                    f"{self.result.metadata.label} "
+                    f"| time={time:g} "
+                    f"| layer={self.layer_spin.value()}"
+                ),
+                contours=False,
+                grid=self.model_grid,
+                background=(self._active_background()),
+                background_opacity=(self.background_opacity_spin.value() / 100.0),
+            )
+
+            self.statusBar().showMessage(
+                "No values match the current visibility filter.",
+                5000,
+            )
+            return
 
         if (
             valid.size

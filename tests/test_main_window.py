@@ -29,6 +29,9 @@ from chikasui.spatial.tiles import (
     TileRange,
     tile_range_extent,
 )
+from chikasui.visualization.value_filter import (
+    ValueFilterMode,
+)
 
 
 def make_grid(
@@ -1140,3 +1143,110 @@ def test_show_result_summary_opens_dialog(
     assert len(created) == 1
     assert created[0]["current_layer"] == 1
     assert created[0]["current_statistics"].valid_count == 6
+
+
+def test_value_filter_controls_start_disabled(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert not (window.value_filter_check.isChecked())
+    assert not (window.value_filter_mode_combo.isEnabled())
+    assert not (window.value_filter_minimum_edit.isEnabled())
+    assert not (window.value_filter_maximum_edit.isEnabled())
+
+
+def test_enabling_value_filter_enables_controls(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    window.value_filter_check.setChecked(True)
+
+    assert window.value_filter_mode_combo.isEnabled()
+    assert window.value_filter_minimum_edit.isEnabled()
+    assert window.value_filter_maximum_edit.isEnabled()
+
+
+def test_current_value_filter_reads_controls(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    window.value_filter_check.setChecked(True)
+    window.value_filter_minimum_edit.setText("1e-7")
+    window.value_filter_maximum_edit.setText("1e-3")
+
+    outside_index = window.value_filter_mode_combo.findData(ValueFilterMode.KEEP_OUTSIDE.value)
+    window.value_filter_mode_combo.setCurrentIndex(outside_index)
+
+    visibility_filter = window._current_value_filter()
+
+    assert visibility_filter.enabled
+    assert visibility_filter.mode == ValueFilterMode.KEEP_OUTSIDE
+    assert visibility_filter.minimum == pytest.approx(1.0e-7)
+    assert visibility_filter.maximum == pytest.approx(1.0e-3)
+
+
+def test_refresh_view_applies_value_filter(
+    qtbot,
+    monkeypatch,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window._apply_default_display_settings()
+
+    window.result = FakeArrayResult(
+        np.array(
+            [
+                [
+                    [
+                        1.0e-8,
+                        1.0e-7,
+                        1.0e-6,
+                    ],
+                    [
+                        1.0e-5,
+                        1.0e-4,
+                        1.0e-3,
+                    ],
+                ]
+            ],
+            dtype=float,
+        )
+    )
+
+    window.time_combo.clear()
+    window.time_combo.addItem(
+        "0",
+        0.0,
+    )
+    window.layer_spin.setRange(
+        1,
+        1,
+    )
+
+    window.value_filter_check.setChecked(True)
+    window.value_filter_minimum_edit.setText("1e-7")
+    window.value_filter_maximum_edit.setText("")
+
+    calls = []
+
+    monkeypatch.setattr(
+        window.canvas,
+        "show_array",
+        lambda values, **kwargs: calls.append(np.asarray(values)),
+    )
+
+    window.refresh_view()
+
+    assert len(calls) == 1
+
+    rendered = calls[0]
+
+    assert np.isnan(rendered[0, 0])
+    assert rendered[0, 1] == pytest.approx(1.0e-7)
+    assert rendered[1, 2] == pytest.approx(1.0e-3)
