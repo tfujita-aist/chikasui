@@ -8,6 +8,8 @@ from chikasui.visualization.colormaps import (
     ColorInterval,
     ColorScaleValidationError,
     CustomColorScale,
+    RangeStyle,
+    RangeStyleMode,
     normalize_color,
     parse_color,
 )
@@ -454,6 +456,8 @@ def test_duplicate_uses_new_id():
     assert duplicate.name == "Original copy"
     assert duplicate.axis_scale == original.axis_scale
     assert duplicate.intervals == original.intervals
+    assert duplicate.under_style == original.under_style
+    assert duplicate.over_style == original.over_style
 
 
 def test_reverse_changes_color_direction():
@@ -483,3 +487,165 @@ def test_reverse_changes_color_direction():
         parse_color("blue"),
         abs=0.01,
     )
+
+
+def test_range_style_normalizes_specified_color():
+    style = RangeStyle.specified_color("rgb(255, 0, 0)")
+
+    assert style.mode == RangeStyleMode.COLOR
+    assert style.color == "#ff0000"
+
+
+def test_range_style_rejects_missing_specified_color():
+    with pytest.raises(
+        ColorScaleValidationError,
+        match="requires a color",
+    ):
+        RangeStyle(
+            mode=RangeStyleMode.COLOR,
+            color=None,
+        ).validate()
+
+
+def test_colormap_applies_under_and_over_colors():
+    scale = CustomColorScale.create(
+        name="Range colors",
+        axis_scale=AxisScale.LINEAR,
+        intervals=[
+            ColorInterval(
+                minimum=0.0,
+                minimum_color="blue",
+                maximum=1.0,
+                maximum_color="red",
+            ),
+        ],
+        under_style=(RangeStyle.specified_color("yellow")),
+        over_style=(RangeStyle.specified_color("green")),
+    )
+
+    colors = scale.colors_at(
+        np.array(
+            [
+                -1.0,
+                0.5,
+                2.0,
+            ]
+        )
+    )
+
+    assert colors[0] == pytest.approx(parse_color("yellow"))
+    assert colors[2] == pytest.approx(parse_color("green"))
+
+
+def test_colormap_applies_transparent_range_styles():
+    scale = CustomColorScale.create(
+        name="Transparent ranges",
+        axis_scale=AxisScale.LINEAR,
+        intervals=[
+            ColorInterval(
+                minimum=0.0,
+                minimum_color="blue",
+                maximum=1.0,
+                maximum_color="red",
+            ),
+        ],
+        under_style=RangeStyle.transparent(),
+        over_style=RangeStyle.transparent(),
+    )
+
+    colors = scale.colors_at(
+        np.array(
+            [
+                -1.0,
+                2.0,
+            ]
+        )
+    )
+
+    assert colors[0, 3] == pytest.approx(0.0)
+    assert colors[1, 3] == pytest.approx(0.0)
+
+
+def test_duplicate_preserves_range_styles():
+    original = CustomColorScale.create(
+        name="Original",
+        axis_scale=AxisScale.LINEAR,
+        intervals=[
+            ColorInterval(
+                minimum=0.0,
+                minimum_color="blue",
+                maximum=1.0,
+                maximum_color="red",
+            ),
+        ],
+        under_style=(RangeStyle.specified_color("yellow")),
+        over_style=RangeStyle.transparent(),
+    )
+
+    duplicate = original.duplicate(name="Copy")
+
+    assert duplicate.under_style == original.under_style
+    assert duplicate.over_style == original.over_style
+
+
+@pytest.mark.parametrize(
+    (
+        "under_mode",
+        "over_mode",
+        "expected",
+    ),
+    [
+        (
+            RangeStyleMode.TRANSPARENT,
+            RangeStyleMode.TRANSPARENT,
+            "neither",
+        ),
+        (
+            RangeStyleMode.COLOR,
+            RangeStyleMode.TRANSPARENT,
+            "min",
+        ),
+        (
+            RangeStyleMode.TRANSPARENT,
+            RangeStyleMode.ENDPOINT,
+            "max",
+        ),
+        (
+            RangeStyleMode.ENDPOINT,
+            RangeStyleMode.COLOR,
+            "both",
+        ),
+    ],
+)
+def test_colorbar_extend(
+    under_mode,
+    over_mode,
+    expected,
+):
+    under_style = (
+        RangeStyle.specified_color("blue")
+        if under_mode == RangeStyleMode.COLOR
+        else RangeStyle(mode=under_mode)
+    )
+    over_style = (
+        RangeStyle.specified_color("red")
+        if over_mode == RangeStyleMode.COLOR
+        else RangeStyle(mode=over_mode)
+    )
+
+    scale = CustomColorScale.create(
+        name="Colorbar extend",
+        axis_scale=AxisScale.LINEAR,
+        intervals=[
+            ColorInterval(
+                minimum=0.0,
+                minimum_color="blue",
+                maximum=1.0,
+                maximum_color="red",
+            ),
+        ],
+        under_style=under_style,
+        over_style=over_style,
+    )
+
+    assert scale.colorbar_extend == expected

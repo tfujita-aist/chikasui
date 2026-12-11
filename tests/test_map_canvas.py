@@ -1,6 +1,9 @@
 import numpy as np
 import pytest
 from matplotlib.collections import QuadMesh
+from matplotlib.colors import (
+    LinearSegmentedColormap,
+)
 from matplotlib.font_manager import (
     FontProperties,
 )
@@ -10,6 +13,7 @@ from chikasui.core.models import GridDefinition
 from chikasui.gui.map_canvas import (
     FALLBACK_ATTRIBUTION,
     MapCanvas,
+    _colormap_with_opacity,
 )
 from chikasui.spatial.tile_mosaic import (
     TileFailure,
@@ -1002,3 +1006,173 @@ def test_cell_inspection_contains_value(
     assert inspection.column == 2
     assert inspection.value == pytest.approx(5.0)
     assert inspection.selected
+
+
+def test_colormap_opacity_preserves_transparent_extremes():
+    source = LinearSegmentedColormap.from_list(
+        "transparent-extremes",
+        [
+            "#0000ff",
+            "#ff0000",
+        ],
+    ).with_extremes(
+        under=(
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ),
+        over=(
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ),
+    )
+
+    result = _colormap_with_opacity(
+        source,
+        0.65,
+    )
+
+    under = result(-np.inf)
+    over = result(np.inf)
+
+    assert under[3] == pytest.approx(0.0)
+    assert over[3] == pytest.approx(0.0)
+
+
+def test_colormap_opacity_applies_to_regular_colors():
+    source = LinearSegmentedColormap.from_list(
+        "regular-opacity",
+        [
+            "#0000ff",
+            "#ff0000",
+        ],
+    )
+
+    result = _colormap_with_opacity(
+        source,
+        0.65,
+    )
+
+    middle = result(0.5)
+
+    assert middle[3] == pytest.approx(0.65)
+
+
+def test_colormap_opacity_applies_to_colored_extremes():
+    source = LinearSegmentedColormap.from_list(
+        "colored-extremes",
+        [
+            "#0000ff",
+            "#ff0000",
+        ],
+    ).with_extremes(
+        under="#ffff00",
+        over="#00ff00",
+    )
+
+    result = _colormap_with_opacity(
+        source,
+        0.4,
+    )
+
+    under = result(-np.inf)
+    over = result(np.inf)
+
+    assert under[:3] == pytest.approx(
+        (
+            1.0,
+            1.0,
+            0.0,
+        )
+    )
+    assert under[3] == pytest.approx(0.4)
+
+    assert over[:3] == pytest.approx(
+        (
+            0.0,
+            1.0,
+            0.0,
+        )
+    )
+    assert over[3] == pytest.approx(0.4)
+
+
+def test_colormap_opacity_preserves_transparent_bad_color():
+    source = LinearSegmentedColormap.from_list(
+        "transparent-bad",
+        [
+            "#0000ff",
+            "#ff0000",
+        ],
+    ).with_extremes(
+        bad=(
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        )
+    )
+
+    result = _colormap_with_opacity(
+        source,
+        0.4,
+    )
+
+    bad = result(np.nan)
+
+    assert bad[3] == pytest.approx(0.0)
+
+
+def test_show_array_uses_colorbar_extend(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    canvas.show_array(
+        np.array(
+            [
+                [
+                    -1.0,
+                    0.5,
+                    2.0,
+                ]
+            ]
+        ),
+        title="Extended colorbar",
+        contours=False,
+        minimum=0.0,
+        maximum=1.0,
+        colorbar_extend="both",
+    )
+
+    assert canvas._colorbar is not None
+    assert canvas._colorbar.extend == "both"
+
+
+def test_show_array_rejects_invalid_colorbar_extend(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    with pytest.raises(
+        ValueError,
+        match="Colorbar extend",
+    ):
+        canvas.show_array(
+            np.array(
+                [
+                    [
+                        0.0,
+                        1.0,
+                    ]
+                ]
+            ),
+            title="Invalid extend",
+            contours=False,
+            colorbar_extend="invalid",
+        )

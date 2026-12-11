@@ -19,6 +19,8 @@ from chikasui.visualization.colormaps import (
     AxisScale,
     ColorInterval,
     CustomColorScale,
+    RangeStyle,
+    RangeStyleMode,
 )
 
 
@@ -491,3 +493,126 @@ def test_atomic_save_leaves_no_temporary_file(
     temporary_files = list(tmp_path.glob(f".{path.name}.*.tmp"))
 
     assert temporary_files == []
+
+
+def test_to_dict_includes_range_styles():
+    scale = CustomColorScale.create(
+        name="Styled",
+        axis_scale=AxisScale.LINEAR,
+        intervals=[
+            ColorInterval(
+                minimum=0.0,
+                minimum_color="blue",
+                maximum=1.0,
+                maximum_color="red",
+            ),
+        ],
+        under_style=(RangeStyle.specified_color("white")),
+        over_style=RangeStyle.transparent(),
+    )
+
+    data = ColorScaleLibrary(scales=[scale]).to_dict()
+    scale_data = data["scales"][0]
+
+    assert scale_data["under_style"] == {
+        "mode": "color",
+        "color": "#ffffff",
+    }
+    assert scale_data["over_style"] == {
+        "mode": "transparent",
+    }
+
+
+def test_from_dict_defaults_missing_range_styles():
+    scale = make_scale()
+
+    data = {
+        "schema_version": SCHEMA_VERSION,
+        "scales": [
+            {
+                "id": scale.id,
+                "name": scale.name,
+                "axis_scale": (scale.axis_scale.value),
+                "intervals": [
+                    {
+                        "minimum": 0.0,
+                        "minimum_color": "blue",
+                        "maximum": 1.0,
+                        "maximum_color": "red",
+                    }
+                ],
+            }
+        ],
+    }
+
+    loaded = ColorScaleLibrary.from_dict(data).scales[0]
+
+    assert loaded.under_style.mode == RangeStyleMode.ENDPOINT
+    assert loaded.over_style.mode == RangeStyleMode.ENDPOINT
+
+
+def test_from_dict_loads_range_styles():
+    scale = make_scale()
+
+    data = {
+        "schema_version": SCHEMA_VERSION,
+        "scales": [
+            {
+                "id": scale.id,
+                "name": scale.name,
+                "axis_scale": "linear",
+                "under_style": {
+                    "mode": "color",
+                    "color": "white",
+                },
+                "over_style": {
+                    "mode": "transparent",
+                },
+                "intervals": [
+                    {
+                        "minimum": 0.0,
+                        "minimum_color": "blue",
+                        "maximum": 1.0,
+                        "maximum_color": "red",
+                    }
+                ],
+            }
+        ],
+    }
+
+    loaded = ColorScaleLibrary.from_dict(data).scales[0]
+
+    assert loaded.under_style == (RangeStyle.specified_color("white"))
+    assert loaded.over_style == (RangeStyle.transparent())
+
+
+def test_invalid_range_style_mode_is_rejected():
+    scale = make_scale()
+
+    data = {
+        "schema_version": SCHEMA_VERSION,
+        "scales": [
+            {
+                "id": scale.id,
+                "name": scale.name,
+                "axis_scale": "linear",
+                "under_style": {
+                    "mode": "invalid",
+                },
+                "intervals": [
+                    {
+                        "minimum": 0.0,
+                        "minimum_color": "blue",
+                        "maximum": 1.0,
+                        "maximum_color": "red",
+                    }
+                ],
+            }
+        ],
+    }
+
+    with pytest.raises(
+        ColorScaleLibraryFormatError,
+        match="invalid mode",
+    ):
+        ColorScaleLibrary.from_dict(data)

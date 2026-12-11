@@ -5,6 +5,7 @@ from matplotlib.backends.backend_qtagg import (
     FigureCanvasQTAgg,
 )
 from matplotlib.figure import Figure
+from matplotlib.patches import Rectangle
 from matplotlib.ticker import (
     LogFormatterMathtext,
     LogLocator,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import QSizePolicy
 from chikasui.visualization.colormaps import (
     AxisScale,
     CustomColorScale,
+    RangeStyleMode,
 )
 
 
@@ -33,16 +35,17 @@ class ColorScalePreview(FigureCanvasQTAgg):
         super().__init__(self.figure)
 
         self.setParent(parent)
-        self.setFixedHeight(52)
+        self.setMinimumHeight(88)
+        self.setMaximumHeight(110)
         self.setSizePolicy(
             QSizePolicy.Expanding,
             QSizePolicy.Fixed,
         )
         self.figure.subplots_adjust(
-            left=0.025,
-            right=0.975,
-            bottom=0.30,
-            top=0.78,
+            left=0.065,
+            right=0.935,
+            bottom=0.32,
+            top=0.82,
         )
 
         self.axes = self.figure.add_subplot(111)
@@ -68,6 +71,50 @@ class ColorScalePreview(FigureCanvasQTAgg):
         )
         self._last_scale = None
         self.draw_idle()
+
+    def _draw_range_extensions(
+        self,
+        scale: CustomColorScale,
+        colormap,
+    ) -> None:
+        """Draw visible under and over colors beside the preview strip."""
+        extension_width = 0.035
+
+        if scale.under_style.mode != RangeStyleMode.TRANSPARENT:
+            self.axes.add_patch(
+                Rectangle(
+                    (
+                        -extension_width,
+                        0.0,
+                    ),
+                    extension_width,
+                    1.0,
+                    transform=self.axes.transAxes,
+                    facecolor=colormap(-np.inf),
+                    edgecolor="black",
+                    linewidth=0.6,
+                    clip_on=False,
+                    zorder=4,
+                )
+            )
+
+        if scale.over_style.mode != RangeStyleMode.TRANSPARENT:
+            self.axes.add_patch(
+                Rectangle(
+                    (
+                        1.0,
+                        0.0,
+                    ),
+                    extension_width,
+                    1.0,
+                    transform=self.axes.transAxes,
+                    facecolor=colormap(np.inf),
+                    edgecolor="black",
+                    linewidth=0.6,
+                    clip_on=False,
+                    zorder=4,
+                )
+            )
 
     def show_scale(
         self,
@@ -115,6 +162,28 @@ class ColorScalePreview(FigureCanvasQTAgg):
             strip,
             cmap=colormap,
             shading="auto",
+        )
+
+        self.axes.add_patch(
+            Rectangle(
+                (
+                    0.0,
+                    0.0,
+                ),
+                1.0,
+                1.0,
+                transform=self.axes.transAxes,
+                facecolor="none",
+                edgecolor="black",
+                linewidth=0.6,
+                clip_on=False,
+                zorder=4,
+            )
+        )
+
+        self._draw_range_extensions(
+            scale,
+            colormap,
         )
 
         for boundary in scale.internal_boundaries():

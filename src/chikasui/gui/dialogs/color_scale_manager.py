@@ -42,6 +42,8 @@ from chikasui.visualization.colormaps import (
     ColorInterval,
     ColorScaleValidationError,
     CustomColorScale,
+    RangeStyle,
+    RangeStyleMode,
     normalize_color,
 )
 
@@ -60,8 +62,8 @@ class ColorScaleManagerDialog(QDialog):
         super().__init__(parent)
 
         self.setWindowTitle("Custom Color Scale Library")
-        self.resize(960, 640)
-        self.setMinimumSize(820, 540)
+        self.resize(1100, 780)
+        self.setMinimumSize(960, 700)
 
         self.settings = QSettings(
             "Chikasui",
@@ -77,6 +79,24 @@ class ColorScaleManagerDialog(QDialog):
         self._connect_signals()
         self._refresh_library_label()
         self._refresh_scale_list()
+
+    @staticmethod
+    def _populate_range_style_combo(
+        combo: QComboBox,
+    ) -> None:
+        """Populate one under or over style selector."""
+        combo.addItem(
+            "Use endpoint color",
+            RangeStyleMode.ENDPOINT.value,
+        )
+        combo.addItem(
+            "Specified color",
+            RangeStyleMode.COLOR.value,
+        )
+        combo.addItem(
+            "Transparent",
+            RangeStyleMode.TRANSPARENT.value,
+        )
 
     def _build_ui(self) -> None:
         root_layout = QVBoxLayout(self)
@@ -149,6 +169,9 @@ class ColorScaleManagerDialog(QDialog):
         editor_layout.addWidget(QLabel("Scale properties"))
 
         form = QFormLayout()
+        form.setHorizontalSpacing(12)
+        form.setVerticalSpacing(8)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
 
         self.name_edit = QLineEdit()
 
@@ -162,6 +185,64 @@ class ColorScaleManagerDialog(QDialog):
             AxisScale.LOGARITHMIC.value,
         )
 
+        self.under_style_combo = QComboBox()
+        self.under_style_combo.setMinimumWidth(180)
+        self._populate_range_style_combo(self.under_style_combo)
+
+        self.under_color_edit = QLineEdit()
+        self.under_color_edit.setText("#000000")
+        self.under_color_edit.setMinimumWidth(140)
+        self.under_color_edit.setMinimumHeight(24)
+        self.under_color_button = QPushButton("Choose...")
+        self.under_color_button.setMinimumWidth(90)
+        self.under_color_button.setMinimumHeight(24)
+
+        under_color_row = QWidget()
+        under_color_row.setMinimumHeight(28)
+        under_color_layout = QHBoxLayout(under_color_row)
+        under_color_layout.setContentsMargins(
+            0,
+            0,
+            0,
+            0,
+        )
+        under_color_layout.setSpacing(8)
+
+        under_color_layout.addWidget(
+            self.under_color_edit,
+            stretch=1,
+        )
+        under_color_layout.addWidget(self.under_color_button)
+
+        self.over_style_combo = QComboBox()
+        self.over_style_combo.setMinimumWidth(180)
+        self._populate_range_style_combo(self.over_style_combo)
+
+        self.over_color_edit = QLineEdit()
+        self.over_color_edit.setText("#000000")
+        self.over_color_edit.setMinimumWidth(140)
+        self.over_color_edit.setMinimumHeight(24)
+        self.over_color_button = QPushButton("Choose...")
+        self.over_color_button.setMinimumWidth(90)
+        self.over_color_button.setMinimumHeight(24)
+
+        over_color_row = QWidget()
+        over_color_row.setMinimumHeight(28)
+        over_color_layout = QHBoxLayout(over_color_row)
+        over_color_layout.setContentsMargins(
+            0,
+            0,
+            0,
+            0,
+        )
+        over_color_layout.setSpacing(8)
+
+        over_color_layout.addWidget(
+            self.over_color_edit,
+            stretch=1,
+        )
+        over_color_layout.addWidget(self.over_color_button)
+
         form.addRow(
             "Name",
             self.name_edit,
@@ -171,11 +252,29 @@ class ColorScaleManagerDialog(QDialog):
             self.axis_scale_combo,
         )
 
+        form.addRow(
+            "Below minimum",
+            self.under_style_combo,
+        )
+        form.addRow(
+            "Below color",
+            under_color_row,
+        )
+        form.addRow(
+            "Above maximum",
+            self.over_style_combo,
+        )
+        form.addRow(
+            "Above color",
+            over_color_row,
+        )
+
         editor_layout.addLayout(form)
 
         editor_layout.addWidget(QLabel("Color intervals"))
 
         self.interval_table = ColorIntervalTable()
+        self.interval_table.setMinimumHeight(220)
         editor_layout.addWidget(
             self.interval_table,
             stretch=1,
@@ -216,6 +315,12 @@ class ColorScaleManagerDialog(QDialog):
         splitter.addWidget(editor_panel)
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 2)
+        splitter.setSizes(
+            [
+                280,
+                780,
+            ]
+        )
 
         root_layout.addWidget(
             splitter,
@@ -248,6 +353,13 @@ class ColorScaleManagerDialog(QDialog):
         self.interval_table.intervals_changed.connect(self.update_scale_preview)
         self.axis_scale_combo.currentIndexChanged.connect(self.update_scale_preview)
 
+        self.under_style_combo.currentIndexChanged.connect(self._on_range_style_changed)
+        self.over_style_combo.currentIndexChanged.connect(self._on_range_style_changed)
+        self.under_color_edit.editingFinished.connect(self.update_scale_preview)
+        self.over_color_edit.editingFinished.connect(self.update_scale_preview)
+        self.under_color_button.clicked.connect(self.choose_under_color)
+        self.over_color_button.clicked.connect(self.choose_over_color)
+
         self.button_box.rejected.connect(self.close)
 
     def _set_editor_enabled(
@@ -256,6 +368,8 @@ class ColorScaleManagerDialog(QDialog):
     ) -> None:
         self.name_edit.setEnabled(enabled)
         self.axis_scale_combo.setEnabled(enabled)
+        self.under_style_combo.setEnabled(enabled)
+        self.over_style_combo.setEnabled(enabled)
         self.interval_table.setEnabled(enabled)
         self.add_interval_button.setEnabled(enabled)
         self.delete_interval_button.setEnabled(enabled)
@@ -264,7 +378,99 @@ class ColorScaleManagerDialog(QDialog):
         self.copy_scale_button.setEnabled(enabled)
         self.delete_scale_button.setEnabled(enabled)
         if not enabled:
+            self._update_range_style_controls(editor_enabled=enabled)
             self.color_scale_preview.clear_preview()
+
+    def _update_range_style_controls(
+        self,
+        *,
+        editor_enabled: bool | None = None,
+    ) -> None:
+        """Enable color controls for specified-color mode."""
+        if editor_enabled is None:
+            editor_enabled = self.name_edit.isEnabled()
+
+        under_uses_color = self.under_style_combo.currentData() == RangeStyleMode.COLOR.value
+        over_uses_color = self.over_style_combo.currentData() == RangeStyleMode.COLOR.value
+
+        self.under_color_edit.setEnabled(editor_enabled and under_uses_color)
+        self.under_color_button.setEnabled(editor_enabled and under_uses_color)
+        self.over_color_edit.setEnabled(editor_enabled and over_uses_color)
+        self.over_color_button.setEnabled(editor_enabled and over_uses_color)
+
+    def _on_range_style_changed(
+        self,
+        _index: int,
+    ) -> None:
+        """Update color controls and preview after mode changes."""
+        self._update_range_style_controls()
+        self.update_scale_preview()
+
+    @staticmethod
+    def _range_style_from_controls(
+        combo: QComboBox,
+        color_edit: QLineEdit,
+    ) -> RangeStyle:
+        """Build one validated range style from editor controls."""
+        mode_data = combo.currentData()
+
+        try:
+            mode = RangeStyleMode(mode_data)
+        except (
+            TypeError,
+            ValueError,
+        ) as exc:
+            raise ColorScaleValidationError("Invalid range style mode.") from exc
+
+        if mode == RangeStyleMode.COLOR:
+            return RangeStyle.specified_color(color_edit.text())
+
+        if mode == RangeStyleMode.TRANSPARENT:
+            return RangeStyle.transparent()
+
+        return RangeStyle.endpoint()
+
+    def _choose_range_color(
+        self,
+        color_edit: QLineEdit,
+        *,
+        title: str,
+    ) -> None:
+        """Open a QColorDialog for one range style."""
+        try:
+            initial = QColor(normalize_color(color_edit.text()))
+        except ColorScaleValidationError:
+            initial = QColor("#ffffff")
+
+        selected = QColorDialog.getColor(
+            initial,
+            self,
+            title,
+        )
+
+        if not selected.isValid():
+            return
+
+        color_edit.setText(selected.name(QColor.HexRgb))
+        self.update_scale_preview()
+
+    def choose_under_color(
+        self,
+    ) -> None:
+        """Choose the below-minimum color."""
+        self._choose_range_color(
+            self.under_color_edit,
+            title="Select below-minimum color",
+        )
+
+    def choose_over_color(
+        self,
+    ) -> None:
+        """Choose the above-maximum color."""
+        self._choose_range_color(
+            self.over_color_edit,
+            title="Select above-maximum color",
+        )
 
     def _refresh_library_label(self) -> None:
         if self.library.path is None:
@@ -352,10 +558,26 @@ class ColorScaleManagerDialog(QDialog):
 
             if index >= 0:
                 self.axis_scale_combo.setCurrentIndex(index)
+
+            under_index = self.under_style_combo.findData(scale.under_style.mode.value)
+            if under_index >= 0:
+                self.under_style_combo.setCurrentIndex(under_index)
+
+            if scale.under_style.color is not None:
+                self.under_color_edit.setText(scale.under_style.color)
+
+            over_index = self.over_style_combo.findData(scale.over_style.mode.value)
+            if over_index >= 0:
+                self.over_style_combo.setCurrentIndex(over_index)
+
+            if scale.over_style.color is not None:
+                self.over_color_edit.setText(scale.over_style.color)
+
             self.interval_table.set_intervals(scale.intervals)
         finally:
             self._updating_editor = False
 
+        self._update_range_style_controls()
         self.update_scale_preview()
 
     def _current_axis_scale(
@@ -456,11 +678,21 @@ class ColorScaleManagerDialog(QDialog):
 
         try:
             intervals = self.interval_table.intervals(axis_scale=axis_scale)
+            under_style = self._range_style_from_controls(
+                self.under_style_combo,
+                self.under_color_edit,
+            )
+            over_style = self._range_style_from_controls(
+                self.over_style_combo,
+                self.over_color_edit,
+            )
 
             preview_scale = CustomColorScale.create(
                 name="Preview",
                 axis_scale=axis_scale,
                 intervals=intervals,
+                under_style=under_style,
+                over_style=over_style,
             )
         except (
             ColorIntervalTableError,
@@ -579,12 +811,22 @@ class ColorScaleManagerDialog(QDialog):
 
         try:
             intervals = self.interval_table.intervals(axis_scale=axis_scale)
+            under_style = self._range_style_from_controls(
+                self.under_style_combo,
+                self.under_color_edit,
+            )
+            over_style = self._range_style_from_controls(
+                self.over_style_combo,
+                self.over_color_edit,
+            )
 
             updated = CustomColorScale(
                 id=existing.id,
                 name=name,
                 axis_scale=axis_scale,
                 intervals=intervals,
+                under_style=under_style,
+                over_style=over_style,
             )
             updated.validate()
             self.library.update(updated)

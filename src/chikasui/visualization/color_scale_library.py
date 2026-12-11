@@ -12,6 +12,8 @@ from chikasui.visualization.colormaps import (
     ColorInterval,
     ColorScaleValidationError,
     CustomColorScale,
+    RangeStyle,
+    RangeStyleMode,
     normalize_color,
 )
 
@@ -339,6 +341,22 @@ class ColorScaleLibrary:
         return target
 
 
+def _range_style_to_dict(
+    style: RangeStyle,
+) -> dict[str, Any]:
+    """Convert one range style to JSON-compatible data."""
+    normalized = style.normalized()
+
+    data: dict[str, Any] = {
+        "mode": normalized.mode.value,
+    }
+
+    if normalized.mode == RangeStyleMode.COLOR:
+        data["color"] = normalized.color
+
+    return data
+
+
 def _scale_to_dict(
     scale: CustomColorScale,
 ) -> dict[str, Any]:
@@ -349,6 +367,8 @@ def _scale_to_dict(
         "id": scale.id,
         "name": scale.name.strip(),
         "axis_scale": scale.axis_scale.value,
+        "under_style": _range_style_to_dict(scale.under_style),
+        "over_style": _range_style_to_dict(scale.over_style),
         "intervals": [
             {
                 "minimum": interval.minimum,
@@ -359,6 +379,57 @@ def _scale_to_dict(
             for interval in scale.intervals
         ],
     }
+
+
+def _range_style_from_dict(
+    data: Any,
+    *,
+    field_name: str,
+    scale_index: int,
+) -> RangeStyle:
+    """Read one optional under or over range style."""
+    if data is None:
+        return RangeStyle.endpoint()
+
+    if not isinstance(
+        data,
+        dict,
+    ):
+        raise ColorScaleLibraryFormatError(
+            f'Scale entry {scale_index} field "{field_name}" must be a JSON object.'
+        )
+
+    mode_value = data.get("mode")
+
+    try:
+        mode = RangeStyleMode(mode_value)
+    except (
+        TypeError,
+        ValueError,
+    ) as exc:
+        raise ColorScaleLibraryFormatError(
+            f'Scale entry {scale_index} field "{field_name}" has an invalid mode: "{mode_value}".'
+        ) from exc
+
+    color = data.get("color")
+
+    if color is not None and not isinstance(
+        color,
+        str,
+    ):
+        raise ColorScaleLibraryFormatError(
+            f'Scale entry {scale_index} field "{field_name}.color" must be a string.'
+        )
+
+    try:
+        return RangeStyle(
+            mode=mode,
+            color=color,
+        ).normalized()
+    except ColorScaleValidationError as exc:
+        raise ColorScaleLibraryFormatError(
+            f"Invalid {field_name} in scale {scale_index}: {exc}"
+        ) from exc
 
 
 def _scale_from_dict(
@@ -375,6 +446,16 @@ def _scale_from_dict(
         name = data["name"]
         axis_scale_value = data["axis_scale"]
         intervals_data = data["intervals"]
+        under_style = _range_style_from_dict(
+            data.get("under_style"),
+            field_name="under_style",
+            scale_index=item_index,
+        )
+        over_style = _range_style_from_dict(
+            data.get("over_style"),
+            field_name="over_style",
+            scale_index=item_index,
+        )
     except KeyError as exc:
         missing_key = exc.args[0]
 
@@ -425,6 +506,8 @@ def _scale_from_dict(
             name=name.strip(),
             axis_scale=axis_scale,
             intervals=normalized_intervals,
+            under_style=under_style,
+            over_style=over_style,
         )
         scale.validate()
     except ColorScaleValidationError as exc:

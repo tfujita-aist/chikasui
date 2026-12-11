@@ -55,6 +55,72 @@ class AxisScale(StrEnum):
     LOGARITHMIC = "logarithmic"
 
 
+class RangeStyleMode(StrEnum):
+    """How values outside the scale range are displayed."""
+
+    ENDPOINT = "endpoint"
+    COLOR = "color"
+    TRANSPARENT = "transparent"
+
+
+@dataclass(frozen=True)
+class RangeStyle:
+    """Display style for values outside a custom scale range."""
+
+    mode: RangeStyleMode = RangeStyleMode.ENDPOINT
+    color: str | None = None
+
+    def validate(self) -> None:
+        """Validate the range style."""
+        if self.mode == RangeStyleMode.COLOR:
+            if self.color is None:
+                raise ColorScaleValidationError("A color range style requires a color.")
+
+            parse_color(self.color)
+            return
+
+        if self.color is not None:
+            raise ColorScaleValidationError(
+                "Endpoint and transparent range styles must not define a color."
+            )
+
+    def normalized(self) -> RangeStyle:
+        """Return a normalized copy of the range style."""
+        self.validate()
+
+        if self.mode == RangeStyleMode.COLOR:
+            return RangeStyle(
+                mode=self.mode,
+                color=normalize_color(self.color or ""),
+            )
+
+        return RangeStyle(
+            mode=self.mode,
+            color=None,
+        )
+
+    @classmethod
+    def endpoint(cls) -> RangeStyle:
+        """Return the default endpoint-color style."""
+        return cls(mode=RangeStyleMode.ENDPOINT)
+
+    @classmethod
+    def transparent(cls) -> RangeStyle:
+        """Return a transparent range style."""
+        return cls(mode=RangeStyleMode.TRANSPARENT)
+
+    @classmethod
+    def specified_color(
+        cls,
+        color: str,
+    ) -> RangeStyle:
+        """Return a specified-color range style."""
+        return cls(
+            mode=RangeStyleMode.COLOR,
+            color=color,
+        ).normalized()
+
+
 def parse_color(
     value: str,
 ) -> tuple[float, float, float, float]:
@@ -155,6 +221,8 @@ class CustomColorScale:
     name: str
     axis_scale: AxisScale
     intervals: tuple[ColorInterval, ...]
+    under_style: RangeStyle = RangeStyle()
+    over_style: RangeStyle = RangeStyle()
 
     @classmethod
     def create(
@@ -163,6 +231,8 @@ class CustomColorScale:
         name: str,
         axis_scale: AxisScale,
         intervals: (list[ColorInterval] | tuple[ColorInterval, ...]),
+        under_style: RangeStyle | None = None,
+        over_style: RangeStyle | None = None,
     ) -> CustomColorScale:
         """Create a normalized custom scale with a new UUID."""
         normalized_intervals = tuple(
@@ -180,6 +250,8 @@ class CustomColorScale:
             name=name.strip(),
             axis_scale=axis_scale,
             intervals=normalized_intervals,
+            under_style=(under_style or RangeStyle.endpoint()).normalized(),
+            over_style=(over_style or RangeStyle.endpoint()).normalized(),
         )
         scale.validate()
 
@@ -194,6 +266,9 @@ class CustomColorScale:
             UUID(self.id)
         except ValueError as exc:
             raise ColorScaleValidationError("Color-scale ID must be a valid UUID.") from exc
+
+        self.under_style.validate()
+        self.over_style.validate()
 
         if not self.intervals:
             raise ColorScaleValidationError("A custom color scale requires at least one interval.")
@@ -230,6 +305,23 @@ class CustomColorScale:
         """Return the scale maximum."""
         self.validate()
         return self.intervals[-1].maximum
+
+    @property
+    def colorbar_extend(self) -> str:
+        """Return the Matplotlib colorbar extension mode."""
+        show_under = self.under_style.mode != RangeStyleMode.TRANSPARENT
+        show_over = self.over_style.mode != RangeStyleMode.TRANSPARENT
+
+        if show_under and show_over:
+            return "both"
+
+        if show_under:
+            return "min"
+
+        if show_over:
+            return "max"
+
+        return "neither"
 
     def transform_value(
         self,
@@ -405,6 +497,43 @@ class CustomColorScale:
 
         return segment
 
+    @staticmethod
+    def _range_style_color(
+        colormap: LinearSegmentedColormap,
+        style: RangeStyle,
+        *,
+        endpoint_position: float,
+    ) -> tuple[float, float, float, float]:
+        """Return one Matplotlib RGBA color for a range style."""
+        style.validate()
+
+        if style.mode == RangeStyleMode.ENDPOINT:
+            red, green, blue, alpha = colormap(endpoint_position)
+
+            return (
+                float(red),
+                float(green),
+                float(blue),
+                float(alpha),
+            )
+
+        if style.mode == RangeStyleMode.COLOR:
+            red, green, blue, alpha = parse_color(style.color or "")
+
+            return (
+                float(red),
+                float(green),
+                float(blue),
+                float(alpha),
+            )
+
+        return (
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        )
+
     def to_colormap(
         self,
         *,
@@ -439,10 +568,26 @@ class CustomColorScale:
             ),
         }
 
-        return LinearSegmentedColormap(
+        colormap = LinearSegmentedColormap(
             name=f"chikasui-{self.id}",
             segmentdata=segment_data,
             N=samples,
+        )
+
+        under_color = self._range_style_color(
+            colormap,
+            self.under_style,
+            endpoint_position=0.0,
+        )
+        over_color = self._range_style_color(
+            colormap,
+            self.over_style,
+            endpoint_position=1.0,
+        )
+
+        return colormap.with_extremes(
+            under=under_color,
+            over=over_color,
         )
 
     def duplicate(
@@ -455,6 +600,8 @@ class CustomColorScale:
             name=name,
             axis_scale=self.axis_scale,
             intervals=self.intervals,
+            under_style=self.under_style,
+            over_style=self.over_style,
         )
         duplicate.validate()
         return duplicate

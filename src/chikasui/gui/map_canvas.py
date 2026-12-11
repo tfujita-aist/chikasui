@@ -3,10 +3,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from matplotlib import font_manager
+from matplotlib import (
+    colormaps,
+    font_manager,
+)
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.colors import (
     Colormap,
+    ListedColormap,
     LogNorm,
     Normalize,
 )
@@ -126,6 +130,7 @@ class MapCanvas(FigureCanvasQTAgg):
         grid: GridDefinition | None = None,
         background: TileMosaic | None = None,
         background_opacity: float = 1.0,
+        colorbar_extend: str = "neither",
     ) -> None:
         self._remove_colorbar()
 
@@ -137,6 +142,14 @@ class MapCanvas(FigureCanvasQTAgg):
 
         if not 0.0 <= background_opacity <= 1.0:
             raise ValueError("Background opacity must be between 0 and 1.")
+
+        if colorbar_extend not in {
+            "neither",
+            "min",
+            "max",
+            "both",
+        }:
+            raise ValueError("Colorbar extend must be neither, min, max, or both.")
 
         self.axes.clear()
         self.axes.set_anchor("W")
@@ -204,6 +217,11 @@ class MapCanvas(FigureCanvasQTAgg):
             maximum=maximum,
         )
 
+        display_colormap = _colormap_with_opacity(
+            colormap,
+            fill_opacity,
+        )
+
         edge_coordinates = None
         center_coordinates = None
         display_extent = None
@@ -260,9 +278,9 @@ class MapCanvas(FigureCanvasQTAgg):
             image = self.axes.imshow(
                 arr,
                 origin="upper",
-                cmap=colormap,
+                cmap=display_colormap,
                 norm=norm,
-                alpha=fill_opacity,
+                alpha=None,
                 aspect="equal",
                 interpolation="nearest",
                 zorder=2,
@@ -277,9 +295,9 @@ class MapCanvas(FigureCanvasQTAgg):
                 edge_x,
                 edge_y,
                 arr,
-                cmap=colormap,
+                cmap=display_colormap,
                 norm=norm,
-                alpha=fill_opacity,
+                alpha=None,
                 shading="flat",
                 zorder=2,
             )
@@ -392,6 +410,8 @@ class MapCanvas(FigureCanvasQTAgg):
         self._colorbar = self.figure.colorbar(
             image,
             cax=self._colorbar_axes,
+            extend=colorbar_extend,
+            extendrect=True,
         )
 
         self._colorbar.set_label("Value")
@@ -743,6 +763,63 @@ class MapCanvas(FigureCanvasQTAgg):
         self._selected_cell = None
         self._remove_highlight_patch()
         self.draw_idle()
+
+
+def _colormap_with_opacity(
+    colormap: str | Colormap,
+    opacity: float,
+    samples: int = 2048,
+) -> Colormap:
+    """
+    Return a colormap with opacity multiplied into every RGBA color.
+
+    Transparent under, over, and bad colors remain transparent.
+    """
+    if not 0.0 <= opacity <= 1.0:
+        raise ValueError("Colormap opacity must be between 0 and 1.")
+
+    source = colormaps.get_cmap(colormap)
+
+    positions = np.linspace(
+        0.0,
+        1.0,
+        samples,
+    )
+
+    colors = np.asarray(
+        source(positions),
+        dtype=float,
+    ).copy()
+
+    colors[:, 3] *= opacity
+
+    result = ListedColormap(
+        colors,
+        name=source.name,
+    )
+
+    under = np.asarray(
+        source(-np.inf),
+        dtype=float,
+    ).copy()
+    over = np.asarray(
+        source(np.inf),
+        dtype=float,
+    ).copy()
+    bad = np.asarray(
+        source(np.nan),
+        dtype=float,
+    ).copy()
+
+    under[3] *= opacity
+    over[3] *= opacity
+    bad[3] *= opacity
+
+    return result.with_extremes(
+        under=tuple(under),
+        over=tuple(over),
+        bad=tuple(bad),
+    )
 
 
 def _coordinate_extent(

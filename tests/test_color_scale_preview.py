@@ -8,6 +8,7 @@ from chikasui.visualization.colormaps import (
     AxisScale,
     ColorInterval,
     CustomColorScale,
+    RangeStyle,
 )
 
 
@@ -151,3 +152,89 @@ def test_logarithmic_preview_shows_each_decade(
             1.0,
         ]
     )
+
+
+def test_preview_draws_range_extensions(
+    qtbot,
+):
+    preview = ColorScalePreview()
+    qtbot.addWidget(preview)
+
+    scale = CustomColorScale.create(
+        name="Extended preview",
+        axis_scale=AxisScale.LINEAR,
+        intervals=[
+            ColorInterval(
+                minimum=0.0,
+                minimum_color="blue",
+                maximum=1.0,
+                maximum_color="red",
+            ),
+        ],
+        under_style=(RangeStyle.specified_color("yellow")),
+        over_style=(RangeStyle.specified_color("green")),
+    )
+
+    preview.show_scale(scale)
+
+    extension_patches = [patch for patch in preview.axes.patches if not patch.get_clip_on()]
+
+    assert len(extension_patches) >= 2
+
+    colors = [patch.get_facecolor() for patch in extension_patches]
+
+    assert any(
+        color[:3]
+        == pytest.approx(
+            (
+                1.0,
+                1.0,
+                0.0,
+            )
+        )
+        for color in colors
+    )
+    assert any(
+        color[:3]
+        == pytest.approx(
+            (
+                0.0,
+                0.501960784,
+                0.0,
+            ),
+            abs=0.01,
+        )
+        for color in colors
+    )
+
+
+def test_preview_omits_transparent_extensions(
+    qtbot,
+):
+    preview = ColorScalePreview()
+    qtbot.addWidget(preview)
+
+    scale = CustomColorScale.create(
+        name="Transparent preview",
+        axis_scale=AxisScale.LINEAR,
+        intervals=[
+            ColorInterval(
+                minimum=0.0,
+                minimum_color="blue",
+                maximum=1.0,
+                maximum_color="red",
+            ),
+        ],
+        under_style=(RangeStyle.transparent()),
+        over_style=(RangeStyle.transparent()),
+    )
+
+    preview.show_scale(scale)
+
+    extension_patches = [
+        patch
+        for patch in preview.axes.patches
+        if (not patch.get_clip_on() and patch.get_facecolor()[3] > 0.0)
+    ]
+
+    assert extension_patches == []

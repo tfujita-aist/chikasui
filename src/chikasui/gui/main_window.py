@@ -2443,8 +2443,11 @@ class MainWindow(QMainWindow):
             minimum = custom_scale.minimum
             maximum = custom_scale.maximum
             tick_interval = None
+            colorbar_extend = custom_scale.colorbar_extend
         else:
             # Built-in colormaps use the ordinary Properties controls.
+            colorbar_extend = "neither"
+
             colormap_key = self.colormap_combo.currentData()
 
             if isinstance(colormap_key, str) and colormap_key.startswith(BUILTIN_COLORMAP_PREFIX):
@@ -2484,6 +2487,7 @@ class MainWindow(QMainWindow):
                 grid=self.model_grid,
                 background=self._active_background(),
                 background_opacity=(self.background_opacity_spin.value() / 100.0),
+                colorbar_extend=colorbar_extend,
             )
         except ValueError as exc:
             if custom_scale is None:
