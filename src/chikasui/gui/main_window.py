@@ -34,7 +34,10 @@ from chikasui.gui.dialogs.color_scale_manager import (
 from chikasui.gui.dialogs.grid_georeference import (
     GridGeoreferenceDialog,
 )
-from chikasui.gui.map_canvas import MapCanvas
+from chikasui.gui.map_canvas import (
+    CellInspection,
+    MapCanvas,
+)
 from chikasui.gui.scientific_spinbox import ScientificDoubleSpinBox
 from chikasui.readers.detect import open_result
 from chikasui.readers.grid import (
@@ -586,6 +589,8 @@ class MainWindow(QMainWindow):
 
     def _build_ui(self):
         self.canvas = MapCanvas()
+
+        self.canvas.cell_inspected.connect(self._show_cell_status)
 
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
@@ -1897,6 +1902,59 @@ class MainWindow(QMainWindow):
         # a user-visible error instead of terminating the application.
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Cannot open result", str(exc))
+
+    def _show_cell_status(
+        self,
+        inspection: CellInspection | None,
+    ) -> None:
+        """Show hovered or selected model-cell information."""
+        if inspection is None:
+            self.statusBar().clearMessage()
+            return
+
+        value_text = "No data" if not np.isfinite(inspection.value) else f"{inspection.value:.8g}"
+
+        prefix = "Selected" if inspection.selected else "Cell"
+
+        parts = [
+            (f"{prefix}: Layer={self.layer_spin.value()}"),
+            f"Row={inspection.row + 1}",
+            f"Column={inspection.column + 1}",
+            f"Value={value_text}",
+            f"X={inspection.world_x:.6f}",
+            f"Y={inspection.world_y:.6f}",
+        ]
+
+        geographic_text = self._cell_geographic_text(
+            inspection.world_x,
+            inspection.world_y,
+        )
+
+        if geographic_text is not None:
+            parts.append(geographic_text)
+
+        self.statusBar().showMessage(", ".join(parts))
+
+    def _cell_geographic_text(
+        self,
+        world_x: float,
+        world_y: float,
+    ) -> str | None:
+        """Return longitude and latitude text for one model coordinate."""
+        if self.model_grid is None or self.model_grid.crs is None:
+            return None
+
+        try:
+            longitude, latitude = transform_coordinates(
+                world_x,
+                world_y,
+                source_crs=(self.model_grid.crs),
+                target_crs="EPSG:4326",
+            )
+        except CoordinateTransformError:
+            return "Lon/Lat unavailable"
+
+        return f"Lon={float(longitude):.8f}, Lat={float(latitude):.8f}"
 
     def refresh_view(self) -> None:
         if self.result is None or isinstance(

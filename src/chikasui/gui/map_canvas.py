@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 from matplotlib import font_manager
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
@@ -12,8 +14,10 @@ from matplotlib.figure import Figure
 from matplotlib.font_manager import (
     FontProperties,
 )
+from matplotlib.patches import Polygon
 from matplotlib.ticker import MaxNLocator, MultipleLocator
 from mpl_toolkits.axes_grid1 import make_axes_locatable
+from PySide6.QtCore import Signal
 
 from chikasui.core.models import GridDefinition
 from chikasui.spatial.tile_mosaic import (
@@ -23,6 +27,7 @@ from chikasui.spatial.transform import (
     WEB_MERCATOR_CRS,
     CoordinateTransformError,
     crs_display_name,
+    transform_coordinates,
     transform_grid_centers,
     transform_grid_edges,
 )
@@ -41,7 +46,23 @@ JAPANESE_FONT_FAMILIES = (
 FALLBACK_ATTRIBUTION = "Source: Geospatial Information Authority of Japan"
 
 
+@dataclass(frozen=True)
+class CellInspection:
+    """Information about one inspected model cell."""
+
+    row: int
+    column: int
+    value: float
+    world_x: float
+    world_y: float
+    display_x: float
+    display_y: float
+    selected: bool
+
+
 class MapCanvas(FigureCanvasQTAgg):
+    cell_inspected = Signal(object)
+
     def __init__(self):
         self.figure = Figure()
         super().__init__(self.figure)
@@ -63,6 +84,22 @@ class MapCanvas(FigureCanvasQTAgg):
             right=0.96,
             bottom=0.08,
             top=0.94,
+        )
+
+        self._inspection_grid: GridDefinition | None = None
+        self._inspection_values: np.ndarray | None = None
+        self._inspection_background: TileMosaic | None = None
+        self._selected_cell: tuple[int, int] | None = None
+        self._highlight_patch: Polygon | None = None
+        self._last_hover_cell: tuple[int, int] | None = None
+
+        self.mpl_connect(
+            "motion_notify_event",
+            self._on_mouse_move,
+        )
+        self.mpl_connect(
+            "button_press_event",
+            self._on_mouse_click,
         )
 
     def _remove_colorbar(self) -> None:
@@ -121,6 +158,13 @@ class MapCanvas(FigureCanvasQTAgg):
 
             if grid.crs is None:
                 raise ValueError("The model grid must have a CRS when displaying a background map.")
+
+        self._inspection_grid = grid
+        self._inspection_values = raw_values
+        self._inspection_background = background
+        self._last_hover_cell = None
+        self._selected_cell = None
+        self._highlight_patch = None
 
         arr = np.ma.masked_invalid(raw_values)
 
@@ -477,6 +521,228 @@ class MapCanvas(FigureCanvasQTAgg):
         levels = locator.tick_values(vmin, vmax)
 
         return levels[(levels >= vmin) & (levels <= vmax)]
+
+    def _cell_at_display_coordinate(
+        self,
+        display_x: float,
+        display_y: float,
+    ) -> tuple[int, int] | None:
+        """Return the model cell under one displayed coordinate."""
+        grid = self._inspection_grid
+
+        if grid is None:
+            return None
+
+        world_x = display_x
+        world_y = display_y
+
+        if self._inspection_background is not None:
+            if grid.crs is None:
+                return None
+
+            try:
+                converted_x, converted_y = transform_coordinates(
+                    display_x,
+                    display_y,
+                    source_crs=(WEB_MERCATOR_CRS),
+                    target_crs=grid.crs,
+                )
+            except CoordinateTransformError:
+                return None
+
+            world_x = float(converted_x)
+            world_y = float(converted_y)
+
+        return grid.cell_at_world_coordinate(
+            world_x,
+            world_y,
+        )
+
+    def _cell_inspection(
+        self,
+        row: int,
+        column: int,
+        *,
+        selected: bool,
+    ) -> CellInspection | None:
+        grid = self._inspection_grid
+        values = self._inspection_values
+
+        if grid is None or values is None:
+            return None
+
+        world_x, world_y = grid.cell_center(
+            row,
+            column,
+        )
+
+        display_x = world_x
+        display_y = world_y
+
+        if self._inspection_background is not None:
+            if grid.crs is None:
+                return None
+
+            transformed_x, transformed_y = transform_coordinates(
+                world_x,
+                world_y,
+                source_crs=grid.crs,
+                target_crs=(WEB_MERCATOR_CRS),
+            )
+            display_x = float(transformed_x)
+            display_y = float(transformed_y)
+
+        return CellInspection(
+            row=row,
+            column=column,
+            value=float(values[row, column]),
+            world_x=float(world_x),
+            world_y=float(world_y),
+            display_x=float(display_x),
+            display_y=float(display_y),
+            selected=selected,
+        )
+
+    def _on_mouse_move(
+        self,
+        event,
+    ) -> None:
+        if (
+            self._selected_cell is not None
+            or event.inaxes is not self.axes
+            or event.xdata is None
+            or event.ydata is None
+        ):
+            return
+
+        cell = self._cell_at_display_coordinate(
+            float(event.xdata),
+            float(event.ydata),
+        )
+
+        if cell == self._last_hover_cell:
+            return
+
+        self._last_hover_cell = cell
+
+        if cell is None:
+            self.cell_inspected.emit(None)
+            return
+
+        inspection = self._cell_inspection(
+            cell[0],
+            cell[1],
+            selected=False,
+        )
+        self.cell_inspected.emit(inspection)
+
+    def _on_mouse_click(
+        self,
+        event,
+    ) -> None:
+        if (
+            event.button != 1
+            or event.inaxes is not self.axes
+            or event.xdata is None
+            or event.ydata is None
+        ):
+            return
+
+        cell = self._cell_at_display_coordinate(
+            float(event.xdata),
+            float(event.ydata),
+        )
+
+        if cell is None:
+            return
+
+        if cell == self._selected_cell:
+            self._clear_cell_selection()
+            self._last_hover_cell = None
+
+            inspection = self._cell_inspection(
+                cell[0],
+                cell[1],
+                selected=False,
+            )
+            self.cell_inspected.emit(inspection)
+            return
+
+        self._selected_cell = cell
+        self._draw_cell_highlight(
+            cell[0],
+            cell[1],
+        )
+
+        inspection = self._cell_inspection(
+            cell[0],
+            cell[1],
+            selected=True,
+        )
+        self.cell_inspected.emit(inspection)
+
+    def _draw_cell_highlight(
+        self,
+        row: int,
+        column: int,
+    ) -> None:
+        self._remove_highlight_patch()
+
+        grid = self._inspection_grid
+
+        if grid is None:
+            return
+
+        polygon_x, polygon_y = grid.cell_edge_coordinates(
+            row,
+            column,
+        )
+
+        if self._inspection_background is not None:
+            if grid.crs is None:
+                return
+
+            polygon_x, polygon_y = transform_coordinates(
+                polygon_x,
+                polygon_y,
+                source_crs=grid.crs,
+                target_crs=(WEB_MERCATOR_CRS),
+            )
+
+        vertices = np.column_stack(
+            (
+                polygon_x,
+                polygon_y,
+            )
+        )
+
+        self._highlight_patch = Polygon(
+            vertices,
+            closed=True,
+            facecolor="#ffff00",
+            edgecolor="#ff6600",
+            linewidth=1.5,
+            alpha=0.65,
+            zorder=20,
+        )
+        self.axes.add_patch(self._highlight_patch)
+        self.draw_idle()
+
+    def _remove_highlight_patch(self) -> None:
+        if self._highlight_patch is None:
+            return
+
+        try:
+            self._highlight_patch.remove()
+        except ValueError:
+            pass
+
+        self._highlight_patch = None
+
+    def _clear_cell_selection(self) -> None:
+        self._selected_cell = None
+        self._remove_highlight_patch()
+        self.draw_idle()
 
 
 def _coordinate_extent(

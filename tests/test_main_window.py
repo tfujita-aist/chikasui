@@ -13,6 +13,9 @@ from chikasui.gui.main_window import (
     BACKGROUND_NONE_KEY,
     MainWindow,
 )
+from chikasui.gui.map_canvas import (
+    CellInspection,
+)
 from chikasui.readers.modpath import (
     EndpointResult,
     PathlineResult,
@@ -807,3 +810,160 @@ def test_show_grid_diagnostics_writes_run_log(
     assert "World corners:" in log_text
     assert "Selected cell centers:" in log_text
     assert window.tabs.currentWidget() is window.log
+
+
+def test_cell_status_uses_modflow_one_based_indices(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    window.layer_spin.setValue(2)
+
+    window._show_cell_status(
+        CellInspection(
+            row=119,
+            column=71,
+            value=1.0,
+            world_x=27255.038842767,
+            world_y=40031.736390571,
+            display_x=0.0,
+            display_y=0.0,
+            selected=True,
+        )
+    )
+
+    message = window.statusBar().currentMessage()
+
+    assert "Selected:" in message
+    assert "Layer=2" in message
+    assert "Row=120" in message
+    assert "Column=72" in message
+    assert "Value=1" in message
+    assert "X=27255.038843" in message
+    assert "Y=40031.736391" in message
+
+
+def test_cell_status_includes_geographic_coordinates(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    window.model_grid = make_grid()
+    window.model_grid = window.model_grid.with_spatial_reference(
+        xorigin=25217.178252814,
+        yorigin=33836.952115124,
+        angrot=15.0,
+        crs="EPSG:6683",
+    )
+    window.layer_spin.setValue(2)
+
+    window._show_cell_status(
+        CellInspection(
+            row=119,
+            column=71,
+            value=1.0,
+            world_x=27255.038842767,
+            world_y=40031.736390571,
+            display_x=0.0,
+            display_y=0.0,
+            selected=True,
+        )
+    )
+
+    message = window.statusBar().currentMessage()
+
+    assert "Selected: Layer=2" in message
+    assert "Row=120" in message
+    assert "Column=72" in message
+    assert "X=27255.038843" in message
+    assert "Y=40031.736391" in message
+    assert "Lon=" in message
+    assert "Lat=" in message
+    assert "Lon/Lat unavailable" not in message
+
+
+def test_cell_geographic_text_converts_to_epsg4326(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    grid = make_grid()
+    window.model_grid = grid.with_spatial_reference(
+        xorigin=25217.178252814,
+        yorigin=33836.952115124,
+        angrot=15.0,
+        crs="EPSG:6683",
+    )
+
+    text = window._cell_geographic_text(
+        27255.038842767,
+        40031.736390571,
+    )
+
+    assert text is not None
+    assert text.startswith("Lon=")
+    assert ", Lat=" in text
+
+
+def test_cell_status_omits_geographic_coordinates_without_crs(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    grid = make_grid()
+    window.model_grid = grid.with_spatial_reference(
+        xorigin=0.0,
+        yorigin=0.0,
+        angrot=0.0,
+        crs=None,
+    )
+
+    window._show_cell_status(
+        CellInspection(
+            row=0,
+            column=0,
+            value=1.0,
+            world_x=5.0,
+            world_y=17.5,
+            display_x=5.0,
+            display_y=17.5,
+            selected=False,
+        )
+    )
+
+    message = window.statusBar().currentMessage()
+
+    assert "Cell:" in message
+    assert "Lon=" not in message
+    assert "Lat=" not in message
+    assert "unavailable" not in message
+
+
+def test_cell_status_preserves_no_data_display(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    window.model_grid = make_grid()
+
+    window._show_cell_status(
+        CellInspection(
+            row=0,
+            column=0,
+            value=np.nan,
+            world_x=105.0,
+            world_y=217.5,
+            display_x=105.0,
+            display_y=217.5,
+            selected=False,
+        )
+    )
+
+    message = window.statusBar().currentMessage()
+
+    assert "Value=No data" in message

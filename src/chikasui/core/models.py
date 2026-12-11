@@ -316,8 +316,11 @@ class GridDefinition:
         self,
         x: float | np.ndarray,
         y: float | np.ndarray,
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """Remove the origin and reverse the grid rotation."""
+    ) -> tuple[
+        float | np.ndarray,
+        float | np.ndarray,
+    ]:
+        """Convert world coordinates to unrotated model coordinates."""
         world_x = np.asarray(
             x,
             dtype=float,
@@ -327,17 +330,107 @@ class GridDefinition:
             dtype=float,
         )
 
-        translated_x = world_x - self.xorigin
-        translated_y = world_y - self.yorigin
+        angle = np.deg2rad(self.angrot)
+        cosine = np.cos(angle)
+        sine = np.sin(angle)
 
-        angle = math.radians(self.angrot)
-        cosine = math.cos(angle)
-        sine = math.sin(angle)
+        delta_x = world_x - self.xorigin
+        delta_y = world_y - self.yorigin
 
-        local_x = translated_x * cosine + translated_y * sine
-        local_y = -translated_x * sine + translated_y * cosine
+        local_x = delta_x * cosine + delta_y * sine
+        local_y = -delta_x * sine + delta_y * cosine
+
+        if local_x.ndim == 0:
+            return (
+                float(local_x),
+                float(local_y),
+            )
 
         return local_x, local_y
+
+    def cell_at_world_coordinate(
+        self,
+        x: float,
+        y: float,
+    ) -> tuple[int, int] | None:
+        """Return zero-based row and column containing a world point."""
+        local_x, local_y = self.world_to_local(
+            x,
+            y,
+        )
+
+        width = self.width
+        height = self.height
+
+        if local_x < 0.0 or local_x >= width or local_y < 0.0 or local_y >= height:
+            return None
+
+        column = int(
+            np.searchsorted(
+                self.x_edges_local,
+                local_x,
+                side="right",
+            )
+            - 1
+        )
+
+        distance_from_top = height - local_y
+
+        row = int(
+            np.searchsorted(
+                np.concatenate(
+                    (
+                        np.array([0.0]),
+                        np.cumsum(self.delc),
+                    )
+                ),
+                distance_from_top,
+                side="right",
+            )
+            - 1
+        )
+
+        if row < 0 or row >= self.nrow or column < 0 or column >= self.ncol:
+            return None
+
+        return row, column
+
+    def cell_edge_coordinates(
+        self,
+        row: int,
+        column: int,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Return one cell's closed world-coordinate polygon."""
+        if row < 0 or row >= self.nrow:
+            raise IndexError(f"Row index is out of range: {row}")
+
+        if column < 0 or column >= self.ncol:
+            raise IndexError(f"Column index is out of range: {column}")
+
+        edge_x, edge_y = self.edge_coordinates
+
+        polygon_x = np.array(
+            [
+                edge_x[row, column],
+                edge_x[row, column + 1],
+                edge_x[row + 1, column + 1],
+                edge_x[row + 1, column],
+                edge_x[row, column],
+            ],
+            dtype=float,
+        )
+        polygon_y = np.array(
+            [
+                edge_y[row, column],
+                edge_y[row, column + 1],
+                edge_y[row + 1, column + 1],
+                edge_y[row + 1, column],
+                edge_y[row, column],
+            ],
+            dtype=float,
+        )
+
+        return polygon_x, polygon_y
 
     def cell_center(
         self,

@@ -940,3 +940,65 @@ def test_model_coordinate_labels_use_short_crs_name(
 
     assert "PROJCRS[" not in (canvas.axes.get_xlabel())
     assert "PROJCRS[" not in (canvas.axes.get_ylabel())
+
+
+def test_canvas_finds_model_cell_from_display_coordinate(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    grid = make_test_grid()
+    values = np.arange(
+        6,
+        dtype=float,
+    ).reshape(2, 3)
+
+    canvas.show_array(
+        values,
+        title="Cell inspection",
+        contours=False,
+        grid=grid,
+    )
+
+    x, y = grid.cell_center(
+        1,
+        2,
+    )
+
+    assert canvas._cell_at_display_coordinate(
+        x,
+        y,
+    ) == (1, 2)
+
+
+def test_cell_inspection_contains_value(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    grid = make_test_grid()
+    values = np.arange(
+        6,
+        dtype=float,
+    ).reshape(2, 3)
+
+    canvas.show_array(
+        values,
+        title="Cell inspection",
+        contours=False,
+        grid=grid,
+    )
+
+    inspection = canvas._cell_inspection(
+        1,
+        2,
+        selected=True,
+    )
+
+    assert inspection is not None
+    assert inspection.row == 1
+    assert inspection.column == 2
+    assert inspection.value == pytest.approx(5.0)
+    assert inspection.selected

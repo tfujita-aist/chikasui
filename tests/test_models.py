@@ -378,3 +378,53 @@ def test_with_spatial_reference_normalizes_blank_crs():
     )
 
     assert updated.crs is None
+
+
+def test_world_to_local_round_trip():
+    grid = make_grid(
+        xorigin=100.0,
+        yorigin=200.0,
+        angrot=27.5,
+    )
+
+    world_x, world_y = grid.local_to_world(
+        20.0,
+        10.0,
+    )
+    local_x, local_y = grid.world_to_local(
+        world_x,
+        world_y,
+    )
+
+    assert local_x == pytest.approx(20.0)
+    assert local_y == pytest.approx(10.0)
+
+
+def test_cell_at_world_coordinate():
+    grid = make_grid(
+        xorigin=100.0,
+        yorigin=200.0,
+        angrot=30.0,
+    )
+
+    world_x, world_y = grid.cell_center(
+        1,
+        2,
+    )
+
+    assert grid.cell_at_world_coordinate(
+        world_x,
+        world_y,
+    ) == (1, 2)
+
+
+def test_cell_at_world_coordinate_returns_none_outside():
+    grid = make_grid()
+
+    assert (
+        grid.cell_at_world_coordinate(
+            -1000.0,
+            -1000.0,
+        )
+        is None
+    )
