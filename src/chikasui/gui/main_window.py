@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
     QDockWidget,
     QDoubleSpinBox,
     QFileDialog,
@@ -46,6 +47,9 @@ from chikasui.gui.dialogs.grid_georeference import (
 )
 from chikasui.gui.dialogs.result_summary import (
     ResultSummaryDialog,
+)
+from chikasui.gui.dialogs.window_boundaries import (
+    WindowBoundariesDialog,
 )
 from chikasui.gui.map_canvas import (
     CellInspection,
@@ -1041,6 +1045,14 @@ class MainWindow(QMainWindow):
         self.fit_map_action.triggered.connect(self.fit_map_to_model)
 
         self.view_menu.addAction(self.fit_map_action)
+
+        self.set_window_boundaries_action = QAction(
+            "Set Window Boundaries...",
+            self,
+        )
+        self.set_window_boundaries_action.triggered.connect(self.set_window_boundaries)
+
+        self.view_menu.addAction(self.set_window_boundaries_action)
         self.view_menu.addSeparator()
 
         self.properties_view_action = self.properties_dock.toggleViewAction()
@@ -1462,6 +1474,45 @@ class MainWindow(QMainWindow):
 
         self.statusBar().showMessage(
             "Map fitted to full extent.",
+            3000,
+        )
+
+    def set_window_boundaries(
+        self,
+    ) -> None:
+        """Open the map-window boundary editor."""
+        if self.model_grid is None and self.current_array is None:
+            return
+
+        viewport = self.canvas.current_viewport()
+
+        if self.model_grid is None:
+            crs_name = "Row / Column"
+        elif self._selected_tile_provider() is not None:
+            crs_name = WEB_MERCATOR_CRS
+        elif self.model_grid.crs is not None:
+            crs_name = crs_display_name(self.model_grid.crs)
+        else:
+            crs_name = "Model coordinates"
+
+        dialog = WindowBoundariesDialog(
+            parent=self,
+            viewport=viewport,
+            crs_name=crs_name,
+        )
+
+        if dialog.exec() != QDialog.Accepted:
+            return
+
+        selected = dialog.selected_viewport
+
+        if selected is None:
+            return
+
+        self.canvas.fit_to_boundaries(selected)
+
+        self.statusBar().showMessage(
+            "Map window boundaries updated.",
             3000,
         )
 

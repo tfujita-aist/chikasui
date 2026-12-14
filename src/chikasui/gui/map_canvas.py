@@ -225,6 +225,28 @@ class MapCanvas(FigureCanvasQTAgg):
 
         viewport.validate()
 
+        self.axes.set_aspect(
+            "equal",
+            adjustable="box",
+        )
+
+        self.set_viewport(
+            viewport,
+            notify=True,
+        )
+
+    def fit_to_boundaries(
+        self,
+        viewport: MapViewState,
+    ) -> None:
+        """Display exact boundaries without distorting map geometry."""
+        viewport.validate()
+
+        self.axes.set_aspect(
+            "equal",
+            adjustable="box",
+        )
+
         self.set_viewport(
             viewport,
             notify=True,

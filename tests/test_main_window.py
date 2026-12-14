@@ -5,7 +5,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from PySide6.QtCore import QProcess
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import (
+    QDialog,
+    QMessageBox,
+)
 
 from chikasui.core.models import GridDefinition
 from chikasui.gui.main_window import (
@@ -14,6 +17,7 @@ from chikasui.gui.main_window import (
 )
 from chikasui.gui.map_canvas import (
     CellInspection,
+    MapViewState,
 )
 from chikasui.readers.modpath import (
     EndpointResult,
@@ -1551,3 +1555,56 @@ def test_fit_map_to_result_array(
             -0.5,
         )
     ]
+
+
+def test_set_window_boundaries_action_exists(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert window.set_window_boundaries_action.text() == "Set Window Boundaries..."
+
+
+def test_set_window_boundaries_applies_selected_extent(
+    qtbot,
+    monkeypatch,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    window.model_grid = make_grid()
+
+    requested = MapViewState(
+        xmin=100.0,
+        xmax=200.0,
+        ymin=300.0,
+        ymax=400.0,
+    )
+
+    class FakeDialog:
+        def __init__(
+            self,
+            **kwargs,
+        ):
+            self.selected_viewport = requested
+
+        def exec(self):
+            return QDialog.Accepted
+
+    monkeypatch.setattr(
+        "chikasui.gui.main_window.WindowBoundariesDialog",
+        FakeDialog,
+    )
+
+    applied = []
+
+    monkeypatch.setattr(
+        window.canvas,
+        "fit_to_boundaries",
+        lambda viewport: applied.append(viewport),
+    )
+
+    window.set_window_boundaries()
+
+    assert applied == [requested]

@@ -1897,3 +1897,67 @@ def test_fit_to_extent_emits_viewport_changed(
                 100.0,
             )
         )
+
+
+def test_fit_to_boundaries_uses_exact_extent(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    canvas.show_array(
+        np.arange(6).reshape(2, 3),
+        title="Boundary fit",
+        contours=False,
+    )
+
+    requested = MapViewState(
+        xmin=100.0,
+        xmax=300.0,
+        ymin=200.0,
+        ymax=250.0,
+    )
+
+    canvas.fit_to_boundaries(requested)
+
+    assert canvas.current_viewport() == requested
+    assert canvas.axes.get_aspect() == 1.0
+
+
+def test_window_boundaries_survive_redraw(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    grid = make_test_grid()
+    values = np.arange(
+        6,
+        dtype=float,
+    ).reshape(2, 3)
+
+    canvas.show_array(
+        values,
+        title="Before",
+        contours=False,
+        grid=grid,
+    )
+
+    requested = MapViewState(
+        xmin=110.0,
+        xmax=140.0,
+        ymin=205.0,
+        ymax=215.0,
+    )
+
+    canvas.fit_to_boundaries(requested)
+
+    canvas.show_array(
+        values + 10.0,
+        title="After",
+        contours=False,
+        grid=grid,
+    )
+
+    assert canvas.current_viewport() == requested
+    assert canvas.axes.get_aspect() == 1.0
