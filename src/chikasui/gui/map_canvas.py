@@ -126,13 +126,35 @@ class MapCanvas(FigureCanvasQTAgg):
         self._highlight_patch: Polygon | None = None
         self._last_hover_cell: tuple[int, int] | None = None
 
+        self._mouse_press_position: tuple[float, float] | None = None
+
+        self._pan_start_viewport: MapViewState | None = None
+
+        self._pan_start_data: tuple[float, float] | None = None
+
+        self._mouse_dragging = False
+
+        self._drag_threshold_pixels = 5.0
+        self._zoom_factor = 1.2
+
         self.mpl_connect(
             "motion_notify_event",
             self._on_mouse_move,
         )
+
         self.mpl_connect(
             "button_press_event",
-            self._on_mouse_click,
+            self._on_mouse_press,
+        )
+
+        self.mpl_connect(
+            "button_release_event",
+            self._on_mouse_release,
+        )
+
+        self.mpl_connect(
+            "scroll_event",
+            self._on_mouse_scroll,
         )
 
     def current_viewport(
@@ -747,6 +769,11 @@ class MapCanvas(FigureCanvasQTAgg):
         self,
         event,
     ) -> None:
+        """Handle map panning or ordinary cell hovering."""
+        if self._mouse_press_position is not None:
+            self._update_mouse_drag(event)
+            return
+
         if (
             self._selected_cell is not None
             or event.inaxes is not self.axes
@@ -774,7 +801,148 @@ class MapCanvas(FigureCanvasQTAgg):
             cell[1],
             selected=False,
         )
+
         self.cell_inspected.emit(inspection)
+
+    def _update_mouse_drag(
+        self,
+        event,
+    ) -> None:
+        """Pan the map after the pointer exceeds the drag threshold."""
+        if (
+            self._mouse_press_position is None
+            or self._pan_start_viewport is None
+            or self._pan_start_data is None
+        ):
+            return
+
+        delta_pixels = np.hypot(
+            float(event.x) - self._mouse_press_position[0],
+            float(event.y) - self._mouse_press_position[1],
+        )
+
+        if not self._mouse_dragging and delta_pixels < self._drag_threshold_pixels:
+            return
+
+        self._mouse_dragging = True
+
+        # Convert the current screen position into data coordinates
+        # using the current axes transform.
+        current_data_x, current_data_y = self.axes.transData.inverted().transform(
+            (
+                float(event.x),
+                float(event.y),
+            )
+        )
+
+        start_x, start_y = self._pan_start_data
+
+        delta_x = start_x - float(current_data_x)
+        delta_y = start_y - float(current_data_y)
+
+        viewport = self.current_viewport()
+
+        self.set_viewport(
+            MapViewState(
+                xmin=viewport.xmin + delta_x,
+                xmax=viewport.xmax + delta_x,
+                ymin=viewport.ymin + delta_y,
+                ymax=viewport.ymax + delta_y,
+            )
+        )
+
+    def _on_mouse_release(
+        self,
+        event,
+    ) -> None:
+        """Complete a click or end a map-pan operation."""
+        if self._mouse_press_position is None:
+            return
+
+        was_dragging = self._mouse_dragging
+
+        self._mouse_press_position = None
+        self._pan_start_viewport = None
+        self._pan_start_data = None
+        self._mouse_dragging = False
+
+        if was_dragging:
+            self._last_hover_cell = None
+            return
+
+        if (
+            event.button != 1
+            or event.inaxes is not self.axes
+            or event.xdata is None
+            or event.ydata is None
+        ):
+            return
+
+        self._on_mouse_click(event)
+
+    def _on_mouse_scroll(
+        self,
+        event,
+    ) -> None:
+        """Zoom the map around the mouse cursor."""
+        if event.inaxes is not self.axes or event.xdata is None or event.ydata is None:
+            return
+
+        if event.button == "up":
+            scale = 1.0 / self._zoom_factor
+        elif event.button == "down":
+            scale = self._zoom_factor
+        else:
+            return
+
+        viewport = self.current_viewport()
+
+        cursor_x = float(event.xdata)
+        cursor_y = float(event.ydata)
+
+        new_xmin = cursor_x + (viewport.xmin - cursor_x) * scale
+
+        new_xmax = cursor_x + (viewport.xmax - cursor_x) * scale
+
+        new_ymin = cursor_y + (viewport.ymin - cursor_y) * scale
+
+        new_ymax = cursor_y + (viewport.ymax - cursor_y) * scale
+
+        self.set_viewport(
+            MapViewState(
+                xmin=new_xmin,
+                xmax=new_xmax,
+                ymin=new_ymin,
+                ymax=new_ymax,
+            )
+        )
+
+    def _on_mouse_press(
+        self,
+        event,
+    ) -> None:
+        """Record the starting point of a possible click or pan."""
+        if (
+            event.button != 1
+            or event.inaxes is not self.axes
+            or event.xdata is None
+            or event.ydata is None
+        ):
+            return
+
+        self._mouse_press_position = (
+            float(event.x),
+            float(event.y),
+        )
+
+        self._pan_start_data = (
+            float(event.xdata),
+            float(event.ydata),
+        )
+
+        self._pan_start_viewport = self.current_viewport()
+
+        self._mouse_dragging = False
 
     def _on_mouse_click(
         self,

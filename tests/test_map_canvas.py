@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 from matplotlib.collections import QuadMesh
@@ -1397,3 +1399,317 @@ def test_invalid_viewport_is_rejected(
         match="viewport",
     ):
         canvas.set_viewport(viewport)
+
+
+def test_mouse_scroll_zooms_in(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    grid = make_test_grid()
+    values = np.arange(
+        6,
+        dtype=float,
+    ).reshape(2, 3)
+
+    canvas.show_array(
+        values,
+        title="Zoom test",
+        contours=False,
+        grid=grid,
+    )
+
+    before = canvas.current_viewport()
+
+    event = SimpleNamespace(
+        inaxes=canvas.axes,
+        xdata=130.0,
+        ydata=210.0,
+        button="up",
+    )
+
+    canvas._on_mouse_scroll(event)
+
+    after = canvas.current_viewport()
+
+    assert after.xmax - after.xmin < before.xmax - before.xmin
+
+    assert after.ymax - after.ymin < before.ymax - before.ymin
+
+
+def test_mouse_scroll_zooms_out(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    grid = make_test_grid()
+    values = np.arange(
+        6,
+        dtype=float,
+    ).reshape(2, 3)
+
+    canvas.show_array(
+        values,
+        title="Zoom out",
+        contours=False,
+        grid=grid,
+    )
+
+    before = canvas.current_viewport()
+
+    event = SimpleNamespace(
+        inaxes=canvas.axes,
+        xdata=130.0,
+        ydata=210.0,
+        button="down",
+    )
+
+    canvas._on_mouse_scroll(event)
+
+    after = canvas.current_viewport()
+
+    assert after.xmax - after.xmin > before.xmax - before.xmin
+
+
+def test_mouse_scroll_preserves_cursor_position(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    grid = make_test_grid()
+    values = np.arange(
+        6,
+        dtype=float,
+    ).reshape(2, 3)
+
+    canvas.show_array(
+        values,
+        title="Cursor zoom",
+        contours=False,
+        grid=grid,
+    )
+
+    before = canvas.current_viewport()
+
+    cursor_x = 120.0
+    cursor_y = 210.0
+
+    canvas._on_mouse_scroll(
+        SimpleNamespace(
+            inaxes=canvas.axes,
+            xdata=cursor_x,
+            ydata=cursor_y,
+            button="up",
+        )
+    )
+
+    after = canvas.current_viewport()
+
+    scale = 1.0 / canvas._zoom_factor
+
+    assert after.xmin == pytest.approx(cursor_x + (before.xmin - cursor_x) * scale)
+
+    assert after.ymin == pytest.approx(cursor_y + (before.ymin - cursor_y) * scale)
+
+
+def test_mouse_drag_pans_map(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    grid = make_test_grid()
+    values = np.arange(
+        6,
+        dtype=float,
+    ).reshape(2, 3)
+
+    canvas.show_array(
+        values,
+        title="Pan test",
+        contours=False,
+        grid=grid,
+    )
+
+    before = canvas.current_viewport()
+
+    start_x, start_y = canvas.axes.transData.transform(
+        (
+            130.0,
+            210.0,
+        )
+    )
+
+    canvas._on_mouse_press(
+        SimpleNamespace(
+            button=1,
+            inaxes=canvas.axes,
+            x=float(start_x),
+            y=float(start_y),
+            xdata=130.0,
+            ydata=210.0,
+        )
+    )
+
+    canvas._on_mouse_move(
+        SimpleNamespace(
+            inaxes=canvas.axes,
+            x=float(start_x + 30.0),
+            y=float(start_y),
+            xdata=None,
+            ydata=None,
+        )
+    )
+
+    after = canvas.current_viewport()
+
+    assert after.xmin < before.xmin
+    assert after.xmax < before.xmax
+
+
+def test_small_mouse_movement_is_not_drag(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    grid = make_test_grid()
+    values = np.arange(
+        6,
+        dtype=float,
+    ).reshape(2, 3)
+
+    canvas.show_array(
+        values,
+        title="Click threshold",
+        contours=False,
+        grid=grid,
+    )
+
+    x, y = grid.cell_center(
+        0,
+        0,
+    )
+
+    screen_x, screen_y = canvas.axes.transData.transform(
+        (
+            x,
+            y,
+        )
+    )
+
+    canvas._on_mouse_press(
+        SimpleNamespace(
+            button=1,
+            inaxes=canvas.axes,
+            x=float(screen_x),
+            y=float(screen_y),
+            xdata=x,
+            ydata=y,
+        )
+    )
+
+    canvas._on_mouse_move(
+        SimpleNamespace(
+            inaxes=canvas.axes,
+            x=float(screen_x + 2.0),
+            y=float(screen_y + 2.0),
+            xdata=x,
+            ydata=y,
+        )
+    )
+
+    assert not canvas._mouse_dragging
+
+
+def test_zoom_is_preserved_after_redraw(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    grid = make_test_grid()
+
+    values = np.arange(
+        6,
+        dtype=float,
+    ).reshape(2, 3)
+
+    canvas.show_array(
+        values,
+        title="Before zoom",
+        contours=False,
+        grid=grid,
+    )
+
+    canvas._on_mouse_scroll(
+        SimpleNamespace(
+            inaxes=canvas.axes,
+            xdata=130.0,
+            ydata=210.0,
+            button="up",
+        )
+    )
+
+    zoomed = canvas.current_viewport()
+
+    canvas.show_array(
+        values + 10.0,
+        title="After zoom",
+        contours=False,
+        grid=grid,
+    )
+
+    assert canvas.current_viewport() == zoomed
+
+
+def test_click_selects_cell_without_drag(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    grid = make_test_grid()
+    values = np.arange(
+        6,
+        dtype=float,
+    ).reshape(2, 3)
+
+    canvas.show_array(
+        values,
+        title="Cell selection",
+        contours=False,
+        grid=grid,
+    )
+
+    x, y = grid.cell_center(
+        0,
+        0,
+    )
+
+    screen_x, screen_y = canvas.axes.transData.transform(
+        (
+            x,
+            y,
+        )
+    )
+
+    event = SimpleNamespace(
+        button=1,
+        inaxes=canvas.axes,
+        x=float(screen_x),
+        y=float(screen_y),
+        xdata=x,
+        ydata=y,
+    )
+
+    canvas._on_mouse_press(event)
+    canvas._on_mouse_release(event)
+
+    assert canvas._selected_cell == (
+        0,
+        0,
+    )
