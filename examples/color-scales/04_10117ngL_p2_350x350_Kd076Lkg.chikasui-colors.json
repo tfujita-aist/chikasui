@@ -5,6 +5,13 @@
       "id": "e728d805-37d8-4025-9ff6-e1499cd258e0",
       "name": "04_10117ngL_p2_350x350_Kd0.76Lkg",
       "axis_scale": "logarithmic",
+      "under_style": {
+        "mode": "transparent"
+      },
+      "over_style": {
+        "mode": "color",
+        "color": "#942192"
+      },
       "intervals": [
         {
           "minimum": 9.88435e-05,

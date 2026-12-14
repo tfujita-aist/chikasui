@@ -274,17 +274,17 @@ class ColorScaleManagerDialog(QDialog):
         editor_layout.addWidget(QLabel("Color intervals"))
 
         self.interval_table = ColorIntervalTable()
-        self.interval_table.setMinimumHeight(220)
+        self.interval_table.setMinimumHeight(150)
+
         editor_layout.addWidget(
             self.interval_table,
             stretch=1,
         )
 
-        interval_button_container = QWidget()
-        interval_button_row = QHBoxLayout(interval_button_container)
+        interval_button_row = QHBoxLayout()
         interval_button_row.setContentsMargins(
             0,
-            8,
+            0,
             0,
             0,
         )
@@ -294,12 +294,16 @@ class ColorScaleManagerDialog(QDialog):
         self.delete_interval_button = QPushButton("Delete Interval")
         self.paste_intervals_button = QPushButton("Paste")
 
+        self.add_interval_button.setMinimumHeight(28)
+        self.delete_interval_button.setMinimumHeight(28)
+        self.paste_intervals_button.setMinimumHeight(28)
+
         interval_button_row.addWidget(self.add_interval_button)
         interval_button_row.addWidget(self.delete_interval_button)
         interval_button_row.addWidget(self.paste_intervals_button)
         interval_button_row.addStretch(1)
 
-        editor_layout.addWidget(interval_button_container)
+        editor_layout.addLayout(interval_button_row)
 
         editor_layout.addWidget(QLabel("Preview"))
         self.color_scale_preview = ColorScalePreview()

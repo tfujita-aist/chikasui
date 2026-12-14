@@ -128,3 +128,32 @@ def test_range_style_controls_have_usable_sizes(
     assert dialog.over_color_edit.minimumWidth() >= 140
     assert dialog.under_color_button.minimumWidth() >= 90
     assert dialog.over_color_button.minimumWidth() >= 90
+
+
+def test_interval_table_does_not_overlap_buttons(
+    qtbot,
+):
+    dialog = ColorScaleManagerDialog(library=ColorScaleLibrary(scales=[make_scale()]))
+
+    qtbot.addWidget(dialog)
+
+    dialog.show()
+    qtbot.waitUntil(lambda: dialog.isVisible())
+
+    table = dialog.interval_table
+    button = dialog.add_interval_button
+
+    table_bottom = table.mapTo(
+        dialog,
+        table.rect().bottomLeft(),
+    ).y()
+
+    button_top = button.mapTo(
+        dialog,
+        button.rect().topLeft(),
+    ).y()
+
+    gap = button_top - table_bottom
+
+    assert gap > 0
+    assert gap >= 6
