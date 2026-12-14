@@ -3,7 +3,13 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QProcess, QSettings, Qt
+from PySide6.QtCore import (
+    QProcess,
+    QSettings,
+    Qt,
+    QThreadPool,
+    QTimer,
+)
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication,
@@ -29,6 +35,9 @@ from PySide6.QtWidgets import (
 )
 
 from chikasui.core.models import GridDefinition
+from chikasui.gui.background_tile_worker import (
+    BackgroundTileWorker,
+)
 from chikasui.gui.dialogs.color_scale_manager import (
     ColorScaleManagerDialog,
 )
@@ -62,7 +71,6 @@ from chikasui.spatial.grid_diagnostics import (
 )
 from chikasui.spatial.tile_mosaic import (
     TileMosaic,
-    TileMosaicError,
     fetch_tile_mosaic,
 )
 from chikasui.spatial.tile_provider import (
@@ -189,6 +197,20 @@ class MainWindow(QMainWindow):
             TileProvider,
         ] = {provider.id: provider for provider in loaded_providers}
         self.tile_cache = TileCache(default_tile_cache_root())
+        self._background_request_id = 0
+        self._background_workers: dict[
+            int,
+            BackgroundTileWorker,
+        ] = {}
+        self._background_active_request_id = None
+        self._background_pending_request = None
+        self._background_thread_pool = QThreadPool(self)
+        self._background_thread_pool.setMaxThreadCount(2)
+        self._background_update_timer = QTimer(self)
+        self._background_update_timer.setSingleShot(True)
+        self._background_update_timer.setInterval(250)
+        self._background_update_timer.timeout.connect(self._update_background_for_viewport)
+        self._background_force_refresh = True
         self.color_scale_library = ColorScaleLibrary()
         self._active_custom_scale_id: str | None = None
         self._builtin_auto_range = DEFAULT_AUTO_RANGE
@@ -201,6 +223,7 @@ class MainWindow(QMainWindow):
         self.process.errorOccurred.connect(self._run_error)
         self.process.finished.connect(self._run_finished)
         self._build_ui()
+        self.canvas.viewport_changed.connect(self._schedule_background_update)
         self._build_actions()
         self._restore_window_state()
         self._restore_display_state()
@@ -1543,6 +1566,8 @@ class MainWindow(QMainWindow):
         self._update_value_filter_controls()
 
     def closeEvent(self, event) -> None:
+        self._cancel_pending_background_update()
+
         self._save_display_state()
 
         self.settings.setValue(
@@ -1626,16 +1651,31 @@ class MainWindow(QMainWindow):
         self,
         _index: int,
     ) -> None:
-        """Update background controls after provider selection."""
-        enabled = self._selected_background_key() != BACKGROUND_NONE_KEY
+        """Change background providers without resetting the viewport."""
+        self._cancel_pending_background_update()
+
+        provider = self._selected_tile_provider()
+        enabled = provider is not None
 
         self.background_opacity_spin.setEnabled(enabled)
         self.refresh_background_button.setEnabled(enabled and self.model_grid is not None)
 
         if not enabled:
             self.background_mosaic = None
+            self.refresh_view()
+            return
 
-        self.refresh_view()
+        if self.model_grid is None:
+            return
+
+        if self.model_grid.crs is None:
+            return
+
+        if self.background_mosaic is None:
+            # Establish EPSG:3857 display coordinates before loading tiles.
+            self.refresh_view()
+
+        self._schedule_background_update(self.canvas.current_viewport())
 
     def _on_background_opacity_changed(
         self,
@@ -1647,14 +1687,8 @@ class MainWindow(QMainWindow):
     def _active_background(
         self,
     ) -> TileMosaic | None:
-        """Return the active mosaic for the selected provider."""
+        """Return the current mosaic while another provider loads."""
         if self._selected_background_key() == BACKGROUND_NONE_KEY:
-            return None
-
-        if self.background_mosaic is None:
-            return None
-
-        if self.background_mosaic.provider.id != self._selected_background_key():
             return None
 
         return self.background_mosaic
@@ -1662,8 +1696,8 @@ class MainWindow(QMainWindow):
     def refresh_background_map(
         self,
     ) -> None:
-        """Fetch and compose background tiles for the model grid."""
-        if self._selected_background_key() == BACKGROUND_NONE_KEY:
+        """Request an asynchronous refresh of background tiles."""
+        if self._selected_tile_provider() is None:
             self.statusBar().showMessage(
                 "Select a background map first.",
                 5000,
@@ -1674,7 +1708,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(
                 self,
                 "No model grid",
-                ("Open a model grid before loading a background map."),
+                "Open a model grid before loading a background map.",
             )
             return
 
@@ -1682,47 +1716,19 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(
                 self,
                 "Grid CRS required",
-                ("Set the model grid CRS with Georeference Grid before loading a background map."),
+                "Set the model grid CRS before loading a background map.",
             )
             return
 
-        self.statusBar().showMessage("Loading GSI background map...")
-        QApplication.setOverrideCursor(Qt.WaitCursor)
+        self._cancel_pending_background_update()
 
-        try:
-            mosaic = self._build_background_mosaic()
-        except (
-            CoordinateTransformError,
-            TileCalculationError,
-            TileMosaicError,
-            TileProviderError,
-            ValueError,
-        ) as exc:
-            QMessageBox.warning(
-                self,
-                "Could not load background map",
-                str(exc),
-            )
-            self.statusBar().showMessage(
-                "Could not load background map.",
-                5000,
-            )
-            return
-        finally:
-            QApplication.restoreOverrideCursor()
+        if self.background_mosaic is None:
+            self.refresh_view()
 
-        self.background_mosaic = mosaic
-        self.refresh_view()
+        self._schedule_background_update(self.canvas.current_viewport())
 
-        if mosaic.failures:
-            message = f"Background map loaded with {len(mosaic.failures)} unavailable tile(s)."
-        else:
-            message = "Background map loaded."
-
-        self.statusBar().showMessage(
-            message,
-            5000,
-        )
+        self._background_update_timer.stop()
+        self._update_background_for_viewport()
 
     def _build_background_mosaic(
         self,
@@ -1791,6 +1797,196 @@ class MainWindow(QMainWindow):
             allow_partial=True,
         )
 
+    def _schedule_background_update(
+        self,
+        _viewport,
+    ) -> None:
+        """Schedule a background update after viewport changes."""
+        if self._selected_tile_provider() is None:
+            return
+
+        if self.model_grid is None:
+            return
+
+        if self.model_grid.crs is None:
+            return
+
+        self._background_request_id += 1
+        self._background_update_timer.start()
+
+    def _tile_range_for_current_viewport(
+        self,
+    ):
+        """Calculate tiles required by the current EPSG:3857 viewport."""
+        provider = self._selected_tile_provider()
+
+        if provider is None:
+            raise ValueError("No tile provider is selected.")
+
+        viewport = self.canvas.current_viewport()
+
+        extent = (
+            viewport.xmin,
+            viewport.xmax,
+            viewport.ymin,
+            viewport.ymax,
+        )
+
+        zoom = choose_zoom_for_extent(
+            extent,
+            viewport_width=max(
+                int(self.canvas.axes.bbox.width),
+                256,
+            ),
+            viewport_height=max(
+                int(self.canvas.axes.bbox.height),
+                256,
+            ),
+            minimum_zoom=provider.minimum_zoom,
+            maximum_zoom=provider.maximum_zoom,
+            tile_size=provider.tile_size,
+        )
+
+        while True:
+            try:
+                return tile_range_for_extent(
+                    extent,
+                    zoom=zoom,
+                    maximum_tile_count=64,
+                )
+            except TooManyTilesError:
+                if zoom <= provider.minimum_zoom:
+                    raise
+
+                zoom -= 1
+
+    def _update_background_for_viewport(
+        self,
+    ) -> None:
+        """Start asynchronous tile loading for the visible map."""
+        force_refresh = self._background_force_refresh
+        self._background_force_refresh = False
+
+        provider = self._selected_tile_provider()
+
+        if provider is None:
+            return
+
+        if self.model_grid is None:
+            return
+
+        if self.model_grid.crs is None:
+            return
+
+        try:
+            tile_range = self._tile_range_for_current_viewport()
+        except (
+            TileCalculationError,
+            ValueError,
+        ) as exc:
+            self.statusBar().showMessage(
+                str(exc),
+                5000,
+            )
+            return
+
+        current = self.background_mosaic
+
+        if (
+            not force_refresh
+            and current is not None
+            and current.provider.id == provider.id
+            and current.tile_range == tile_range
+            and current.is_complete
+        ):
+            return
+
+        request_id = self._background_request_id
+
+        worker = BackgroundTileWorker(
+            request_id=request_id,
+            tile_range=tile_range,
+            provider=provider,
+            cache=self.tile_cache,
+        )
+
+        worker.signals.finished.connect(self._on_background_tiles_ready)
+        worker.signals.failed.connect(self._on_background_tiles_failed)
+
+        # Keep a reference until the worker finishes.
+        self._background_workers[request_id] = worker
+
+        self._background_thread_pool.start(worker)
+
+    def _on_background_tiles_ready(
+        self,
+        request_id: int,
+        mosaic: TileMosaic,
+    ) -> None:
+        """Apply the latest completed tile mosaic."""
+        self._background_workers.pop(
+            request_id,
+            None,
+        )
+
+        if request_id != self._background_request_id:
+            return
+
+        provider = self._selected_tile_provider()
+
+        if provider is None or mosaic.provider.id != provider.id:
+            return
+
+        if self.model_grid is None:
+            return
+
+        try:
+            self.canvas.replace_background_mosaic(mosaic)
+        except RuntimeError as exc:
+            self.statusBar().showMessage(
+                str(exc),
+                5000,
+            )
+            return
+
+        self.background_mosaic = mosaic
+
+        if mosaic.failures:
+            message = f"Background map loaded with {len(mosaic.failures)} unavailable tile(s)."
+        else:
+            message = "Background map updated."
+
+        self.statusBar().showMessage(
+            message,
+            3000,
+        )
+
+    def _on_background_tiles_failed(
+        self,
+        request_id: int,
+        message: str,
+    ) -> None:
+        """Report failures without removing the existing background."""
+        self._background_workers.pop(
+            request_id,
+            None,
+        )
+
+        if request_id != self._background_request_id:
+            return
+
+        self.statusBar().showMessage(
+            f"Background update failed: {message}",
+            5000,
+        )
+
+    def _cancel_pending_background_update(
+        self,
+    ) -> None:
+        """Invalidate pending background requests."""
+        self._background_update_timer.stop()
+        self._background_request_id += 1
+
     def open_model_grid(self) -> None:
         """Select and load a structured MODFLOW model grid."""
         path, _ = QFileDialog.getOpenFileName(
@@ -1849,6 +2045,8 @@ class MainWindow(QMainWindow):
         if not self._grid_matches_current_result(grid):
             return
 
+        self._cancel_pending_background_update()
+
         self.model_grid = grid
         self.original_model_grid = grid
         self.model_grid_path = file_path.resolve()
@@ -1893,6 +2091,8 @@ class MainWindow(QMainWindow):
         grid: GridDefinition,
     ) -> None:
         """Apply an edited grid and refresh Properties and the map."""
+        self._cancel_pending_background_update()
+
         if not self._grid_matches_current_result(grid):
             return
 
@@ -2113,6 +2313,7 @@ class MainWindow(QMainWindow):
 
     def clear_model_grid(self) -> None:
         """Remove the active model grid and use row/column axes."""
+        self._cancel_pending_background_update()
         self.model_grid = None
         self.original_model_grid = None
         self.model_grid_path = None
@@ -2370,6 +2571,7 @@ class MainWindow(QMainWindow):
                 grid=self.model_grid,
                 background=(self._active_background()),
                 background_opacity=(self.background_opacity_spin.value() / 100.0),
+                background_enabled=(self._selected_tile_provider() is not None),
             )
 
             self.statusBar().showMessage(
@@ -2488,6 +2690,7 @@ class MainWindow(QMainWindow):
                 background=self._active_background(),
                 background_opacity=(self.background_opacity_spin.value() / 100.0),
                 colorbar_extend=colorbar_extend,
+                background_enabled=(self._selected_tile_provider() is not None),
             )
         except ValueError as exc:
             if custom_scale is None:

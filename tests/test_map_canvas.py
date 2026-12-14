@@ -738,7 +738,7 @@ def test_background_requires_grid_crs(
 
     with pytest.raises(
         ValueError,
-        match="must have a CRS",
+        match="CRS is required",
     ):
         canvas.show_array(
             np.zeros((2, 3)),
@@ -1368,7 +1368,7 @@ def test_viewport_is_preserved_when_all_values_are_masked(
     "viewport",
     [
         MapViewState(
-            xmin=10.0,
+            xmin=5.0,
             xmax=5.0,
             ymin=0.0,
             ymax=10.0,
@@ -1713,3 +1713,132 @@ def test_click_selects_cell_without_drag(
         0,
         0,
     )
+
+
+def test_zoom_emits_viewport_changed(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    canvas.show_array(
+        np.arange(6).reshape(2, 3),
+        title="Zoom signal",
+        contours=False,
+    )
+
+    with qtbot.waitSignal(
+        canvas.viewport_changed,
+        timeout=1000,
+    ):
+        canvas._on_mouse_scroll(
+            SimpleNamespace(
+                inaxes=canvas.axes,
+                xdata=1.0,
+                ydata=1.0,
+                button="up",
+            )
+        )
+
+
+def test_viewport_accepts_inverted_x_axis():
+    viewport = MapViewState(
+        xmin=10.0,
+        xmax=5.0,
+        ymin=0.0,
+        ymax=10.0,
+    )
+
+    viewport.validate()
+
+    assert viewport.xmin == pytest.approx(10.0)
+    assert viewport.xmax == pytest.approx(5.0)
+
+
+def test_replace_background_updates_attribution_and_viewport(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    grid = make_test_grid()
+    mosaic = make_test_background()
+
+    values = np.arange(
+        6,
+        dtype=float,
+    ).reshape(2, 3)
+
+    canvas.show_array(
+        values,
+        title="Background",
+        contours=False,
+        grid=grid,
+        background=mosaic,
+    )
+
+    viewport_before = canvas.current_viewport()
+
+    canvas.replace_background_mosaic(mosaic)
+
+    assert canvas.current_viewport() == viewport_before
+
+    assert canvas._background_attribution_artist is not None
+
+
+def test_background_mode_uses_web_mercator_before_tiles_load(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    grid = make_test_grid()
+
+    values = np.arange(
+        6,
+        dtype=float,
+    ).reshape(2, 3)
+
+    canvas.show_array(
+        values,
+        title="Background pending",
+        contours=False,
+        grid=grid,
+        background=None,
+        background_enabled=True,
+    )
+
+    assert canvas._inspection_background_enabled is True
+
+    assert canvas._background_image_artist is None
+
+
+def test_first_background_mosaic_preserves_viewport(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    grid = make_test_grid()
+    mosaic = make_test_background()
+
+    values = np.arange(
+        6,
+        dtype=float,
+    ).reshape(2, 3)
+
+    canvas.show_array(
+        values,
+        title="Pending background",
+        contours=False,
+        grid=grid,
+        background_enabled=True,
+    )
+
+    before = canvas.current_viewport()
+
+    canvas.replace_background_mosaic(mosaic)
+
+    assert canvas.current_viewport() == before
+    assert canvas._background_image_artist is not None
+    assert canvas._background_attribution_artist is not None

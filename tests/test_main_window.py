@@ -706,6 +706,7 @@ def test_apply_georeferenced_grid(
 
 def test_background_selection_updates_controls(
     qtbot,
+    monkeypatch,
 ):
     window = MainWindow()
     qtbot.addWidget(window)
@@ -721,9 +722,19 @@ def test_background_selection_updates_controls(
     assert not (window.refresh_background_button.isEnabled())
 
     window.model_grid = make_grid()
+
+    scheduled_requests = []
+
+    monkeypatch.setattr(
+        window,
+        "_schedule_background_update",
+        lambda viewport: scheduled_requests.append(viewport),
+    )
+
     window._on_background_changed(provider_index)
 
     assert window.refresh_background_button.isEnabled()
+    assert len(scheduled_requests) == 1
 
     none_index = window.background_combo.findData(BACKGROUND_NONE_KEY)
 
@@ -749,26 +760,34 @@ def test_refresh_background_map_applies_mosaic(
     provider_index = window.background_combo.findData(TEST_BACKGROUND_PROVIDER.id)
     assert provider_index >= 0
 
+    blocked = window.background_combo.blockSignals(True)
     window.background_combo.setCurrentIndex(provider_index)
+    window.background_combo.blockSignals(blocked)
+
+    window.background_mosaic = None
 
     monkeypatch.setattr(
         window,
-        "_build_background_mosaic",
-        lambda: mosaic,
+        "_tile_range_for_current_viewport",
+        lambda: mosaic.tile_range,
     )
 
-    refresh_calls = []
+    started_workers = []
 
     monkeypatch.setattr(
-        window,
-        "refresh_view",
-        lambda: refresh_calls.append(True),
+        window._background_thread_pool,
+        "start",
+        lambda worker: started_workers.append(worker),
     )
 
     window.refresh_background_map()
 
-    assert window.background_mosaic is mosaic
-    assert refresh_calls == [True]
+    assert len(started_workers) == 1
+
+    worker = started_workers[0]
+
+    assert worker.provider.id == TEST_BACKGROUND_PROVIDER.id
+    assert worker.tile_range == mosaic.tile_range
 
 
 def test_refresh_view_passes_background(
@@ -1250,3 +1269,226 @@ def test_refresh_view_applies_value_filter(
     assert np.isnan(rendered[0, 0])
     assert rendered[0, 1] == pytest.approx(1.0e-7)
     assert rendered[1, 2] == pytest.approx(1.0e-3)
+
+
+def test_background_update_skips_current_complete_range(
+    qtbot,
+    monkeypatch,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    add_test_background_provider(window)
+
+    provider_index = window.background_combo.findData(TEST_BACKGROUND_PROVIDER.id)
+    window.background_combo.setCurrentIndex(provider_index)
+
+    window.model_grid = make_grid()
+    window.background_mosaic = make_background_mosaic()
+    window._background_force_refresh = False
+
+    monkeypatch.setattr(
+        window,
+        "_tile_range_for_current_viewport",
+        lambda: window.background_mosaic.tile_range,
+    )
+
+    starts = []
+
+    monkeypatch.setattr(
+        window._background_thread_pool,
+        "start",
+        lambda worker: starts.append(worker),
+    )
+
+    window._update_background_for_viewport()
+
+    assert starts == []
+
+
+def test_stale_background_result_is_ignored(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    add_test_background_provider(window)
+
+    provider_index = window.background_combo.findData(TEST_BACKGROUND_PROVIDER.id)
+    window.background_combo.setCurrentIndex(provider_index)
+
+    window.model_grid = make_grid()
+    original = make_background_mosaic()
+    window.background_mosaic = original
+
+    window._background_request_id = 10
+
+    window._on_background_tiles_ready(
+        9,
+        original,
+    )
+
+    assert window.background_mosaic is original
+
+
+def test_background_provider_change_preserves_viewport(
+    qtbot,
+    monkeypatch,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    add_test_background_provider(window)
+
+    provider_index = window.background_combo.findData(TEST_BACKGROUND_PROVIDER.id)
+    window.background_combo.setCurrentIndex(provider_index)
+
+    window.model_grid = make_grid()
+    window.background_mosaic = make_background_mosaic()
+
+    viewport_before = window.canvas.current_viewport()
+
+    refresh_calls = []
+
+    monkeypatch.setattr(
+        window,
+        "refresh_view",
+        lambda: refresh_calls.append(True),
+    )
+
+    scheduled = []
+
+    monkeypatch.setattr(
+        window,
+        "_schedule_background_update",
+        lambda viewport: scheduled.append(viewport),
+    )
+
+    window._on_background_changed(provider_index)
+
+    assert window.canvas.current_viewport() == viewport_before
+    assert refresh_calls == []
+    assert len(scheduled) == 1
+
+
+def test_background_provider_change_keeps_old_mosaic(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    add_test_background_provider(window)
+
+    old_mosaic = make_background_mosaic()
+
+    window.background_mosaic = old_mosaic
+
+    provider_index = window.background_combo.findData(TEST_BACKGROUND_PROVIDER.id)
+    window.background_combo.setCurrentIndex(provider_index)
+
+    assert window._active_background() is old_mosaic
+
+
+def test_initial_background_selection_does_not_download_synchronously(
+    qtbot,
+    monkeypatch,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    add_test_background_provider(window)
+    window.model_grid = make_grid()
+
+    synchronous_calls = []
+
+    monkeypatch.setattr(
+        window,
+        "_build_background_mosaic",
+        lambda: synchronous_calls.append(True),
+    )
+
+    provider_index = window.background_combo.findData(TEST_BACKGROUND_PROVIDER.id)
+
+    window.background_combo.setCurrentIndex(provider_index)
+
+    assert synchronous_calls == []
+    assert window._background_update_timer.isActive()
+
+
+def test_background_update_starts_without_existing_mosaic(
+    qtbot,
+    monkeypatch,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    add_test_background_provider(window)
+    window.model_grid = make_grid()
+
+    provider_index = window.background_combo.findData(TEST_BACKGROUND_PROVIDER.id)
+
+    blocked = window.background_combo.blockSignals(True)
+    window.background_combo.setCurrentIndex(provider_index)
+    window.background_combo.blockSignals(blocked)
+
+    window.background_mosaic = None
+
+    tile_range = make_background_mosaic().tile_range
+
+    monkeypatch.setattr(
+        window,
+        "_tile_range_for_current_viewport",
+        lambda: tile_range,
+    )
+
+    started = []
+
+    monkeypatch.setattr(
+        window._background_thread_pool,
+        "start",
+        lambda worker: started.append(worker),
+    )
+
+    window._update_background_for_viewport()
+
+    assert len(started) == 1
+
+
+def test_background_tiles_ready_applies_first_mosaic(
+    qtbot,
+    monkeypatch,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    add_test_background_provider(window)
+
+    provider_index = window.background_combo.findData(TEST_BACKGROUND_PROVIDER.id)
+    assert provider_index >= 0
+
+    blocked = window.background_combo.blockSignals(True)
+    window.background_combo.setCurrentIndex(provider_index)
+    window.background_combo.blockSignals(blocked)
+
+    window.model_grid = make_grid()
+    window.background_mosaic = None
+
+    mosaic = make_background_mosaic()
+
+    window._background_request_id = 1
+
+    applied = []
+
+    monkeypatch.setattr(
+        window.canvas,
+        "replace_background_mosaic",
+        lambda value: applied.append(value),
+    )
+
+    window._on_background_tiles_ready(
+        1,
+        mosaic,
+    )
+
+    assert applied == [mosaic]
+    assert window.background_mosaic is mosaic

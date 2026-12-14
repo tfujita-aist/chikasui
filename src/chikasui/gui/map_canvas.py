@@ -74,7 +74,7 @@ class MapViewState:
     ymax: float
 
     def validate(self) -> None:
-        """Validate the viewport limits."""
+        """Validate viewport limits, including inverted axes."""
         values = (
             self.xmin,
             self.xmax,
@@ -85,15 +85,16 @@ class MapViewState:
         if not all(np.isfinite(value) for value in values):
             raise ValueError("Map viewport limits must be finite.")
 
-        if self.xmax <= self.xmin:
-            raise ValueError("Map viewport X maximum must exceed minimum.")
+        if self.xmax == self.xmin:
+            raise ValueError("Map viewport X limits must differ.")
 
-        if self.ymax <= self.ymin:
-            raise ValueError("Map viewport Y maximum must exceed minimum.")
+        if self.ymax == self.ymin:
+            raise ValueError("Map viewport Y limits must differ.")
 
 
 class MapCanvas(FigureCanvasQTAgg):
     cell_inspected = Signal(object)
+    viewport_changed = Signal(object)
 
     def __init__(self):
         self.figure = Figure()
@@ -122,6 +123,7 @@ class MapCanvas(FigureCanvasQTAgg):
         self._inspection_grid: GridDefinition | None = None
         self._inspection_values: np.ndarray | None = None
         self._inspection_background: TileMosaic | None = None
+        self._inspection_background_enabled = False
         self._selected_cell: tuple[int, int] | None = None
         self._highlight_patch: Polygon | None = None
         self._last_hover_cell: tuple[int, int] | None = None
@@ -157,6 +159,10 @@ class MapCanvas(FigureCanvasQTAgg):
             self._on_mouse_scroll,
         )
 
+        self._background_image_artist = None
+        self._background_attribution_artist = None
+        self._background_opacity = 1.0
+
     def current_viewport(
         self,
     ) -> MapViewState:
@@ -177,8 +183,10 @@ class MapCanvas(FigureCanvasQTAgg):
     def set_viewport(
         self,
         viewport: MapViewState,
+        *,
+        notify: bool = False,
     ) -> None:
-        """Apply map-axis limits without changing model coordinates."""
+        """Apply map limits and optionally notify viewport listeners."""
         viewport.validate()
 
         self.axes.set_xlim(
@@ -192,11 +200,86 @@ class MapCanvas(FigureCanvasQTAgg):
 
         self.draw_idle()
 
+        if notify:
+            self.viewport_changed.emit(viewport)
+
     def reset_viewport(
         self,
     ) -> None:
         """Forget the previous viewport identity."""
         self._viewport_key = None
+
+    def replace_background_mosaic(
+        self,
+        mosaic: TileMosaic,
+    ) -> None:
+        """Replace background tiles while preserving the viewport."""
+        if not self._inspection_background_enabled:
+            raise RuntimeError("Background display mode is not active.")
+
+        viewport = self.current_viewport()
+
+        artist = self._background_image_artist
+
+        if artist is None:
+            artist = self.axes.imshow(
+                mosaic.image,
+                origin="upper",
+                extent=mosaic.extent,
+                alpha=self._background_opacity,
+                aspect="equal",
+                interpolation="nearest",
+                zorder=0,
+            )
+            self._background_image_artist = artist
+        else:
+            artist.set_data(mosaic.image)
+            artist.set_extent(mosaic.extent)
+
+        self._inspection_background = mosaic
+
+        if self._attribution_font is None:
+            attribution = FALLBACK_ATTRIBUTION
+        else:
+            attribution = mosaic.provider.attribution
+
+        if mosaic.failures:
+            attribution += f" ({len(mosaic.failures)} tile(s) unavailable)"
+
+        attribution_artist = self._background_attribution_artist
+
+        if attribution_artist is None:
+            self._background_attribution_artist = self.axes.text(
+                0.995,
+                0.005,
+                attribution,
+                transform=self.axes.transAxes,
+                horizontalalignment="right",
+                verticalalignment="bottom",
+                fontsize=7,
+                fontproperties=self._attribution_font,
+                color="black",
+                bbox={
+                    "facecolor": "white",
+                    "edgecolor": "none",
+                    "alpha": 0.75,
+                    "pad": 2.0,
+                },
+                zorder=10,
+            )
+        else:
+            attribution_artist.set_text(attribution)
+
+        self.axes.set_xlim(
+            viewport.xmin,
+            viewport.xmax,
+        )
+        self.axes.set_ylim(
+            viewport.ymin,
+            viewport.ymax,
+        )
+
+        self.draw_idle()
 
     def _remove_colorbar(self) -> None:
         """Remove the current colorbar and its associated axes."""
@@ -211,16 +294,16 @@ class MapCanvas(FigureCanvasQTAgg):
     def _make_viewport_key(
         values: np.ndarray,
         grid: GridDefinition | None,
-        background: TileMosaic | None,
+        background_enabled: bool,
     ) -> tuple:
-        """Identify the geometry and display CRS of a map."""
+        """Identify the model geometry and display coordinates."""
         if grid is None:
             return (
                 "array",
                 tuple(values.shape),
             )
 
-        display_crs = WEB_MERCATOR_CRS if background is not None else grid.crs
+        display_crs = WEB_MERCATOR_CRS if background_enabled else grid.crs
 
         return (
             "model-grid",
@@ -232,7 +315,7 @@ class MapCanvas(FigureCanvasQTAgg):
             grid.angrot,
             grid.crs,
             display_crs,
-            background is not None,
+            background_enabled,
         )
 
     def show_array(
@@ -251,6 +334,7 @@ class MapCanvas(FigureCanvasQTAgg):
         background: TileMosaic | None = None,
         background_opacity: float = 1.0,
         colorbar_extend: str = "neither",
+        background_enabled: bool | None = None,
     ) -> None:
 
         if not 0.0 <= fill_opacity <= 1.0:
@@ -281,17 +365,19 @@ class MapCanvas(FigureCanvasQTAgg):
         if grid is not None:
             grid.validate_array_shape(raw_values)
 
-        if background is not None:
-            if grid is None:
-                raise ValueError("A model grid is required when displaying a background map.")
+        if background_enabled is None:
+            background_enabled = background is not None
 
+        if background_enabled:
+            if grid is None:
+                raise ValueError("A model grid is required for background maps.")
             if grid.crs is None:
-                raise ValueError("The model grid must have a CRS when displaying a background map.")
+                raise ValueError("A model CRS is required for background maps.")
 
         viewport_key = self._make_viewport_key(
             raw_values,
             grid,
-            background,
+            background_enabled,
         )
 
         previous_viewport = None
@@ -304,6 +390,8 @@ class MapCanvas(FigureCanvasQTAgg):
 
         self._remove_colorbar()
         self.axes.clear()
+        self._background_image_artist = None
+        self._background_attribution_artist = None
         self.axes.set_anchor("W")
 
         self._viewport_key = viewport_key
@@ -311,6 +399,8 @@ class MapCanvas(FigureCanvasQTAgg):
         self._inspection_grid = grid
         self._inspection_values = raw_values
         self._inspection_background = background
+        self._background_opacity = background_opacity
+        self._inspection_background_enabled = background_enabled
         self._last_hover_cell = None
         self._selected_cell = None
         self._highlight_patch = None
@@ -367,7 +457,7 @@ class MapCanvas(FigureCanvasQTAgg):
         axis_crs = None
 
         if grid is not None:
-            if background is None:
+            if not background_enabled:
                 edge_coordinates = grid.edge_coordinates
                 center_coordinates = grid.center_coordinates
                 display_extent = grid.extent
@@ -398,7 +488,7 @@ class MapCanvas(FigureCanvasQTAgg):
                 background_ymax,
             ) = background.extent
 
-            self.axes.imshow(
+            self._background_image_artist = self.axes.imshow(
                 background.image,
                 origin="upper",
                 extent=(
@@ -519,7 +609,7 @@ class MapCanvas(FigureCanvasQTAgg):
             if background.failures:
                 attribution = f"{attribution} ({len(background.failures)} tile(s) unavailable)"
 
-            self.axes.text(
+            self._background_attribution_artist = self.axes.text(
                 0.995,
                 0.005,
                 attribution,
@@ -527,7 +617,7 @@ class MapCanvas(FigureCanvasQTAgg):
                 horizontalalignment="right",
                 verticalalignment="bottom",
                 fontsize=7,
-                fontproperties=(self._attribution_font),
+                fontproperties=self._attribution_font,
                 color="black",
                 bbox={
                     "facecolor": "white",
@@ -698,7 +788,7 @@ class MapCanvas(FigureCanvasQTAgg):
         world_x = display_x
         world_y = display_y
 
-        if self._inspection_background is not None:
+        if self._inspection_background_enabled:
             if grid.crs is None:
                 return None
 
@@ -741,7 +831,7 @@ class MapCanvas(FigureCanvasQTAgg):
         display_x = world_x
         display_y = world_y
 
-        if self._inspection_background is not None:
+        if self._inspection_background_enabled:
             if grid.crs is None:
                 return None
 
@@ -868,6 +958,7 @@ class MapCanvas(FigureCanvasQTAgg):
 
         if was_dragging:
             self._last_hover_cell = None
+            self.viewport_changed.emit(self.current_viewport())
             return
 
         if (
@@ -914,7 +1005,8 @@ class MapCanvas(FigureCanvasQTAgg):
                 xmax=new_xmax,
                 ymin=new_ymin,
                 ymax=new_ymax,
-            )
+            ),
+            notify=True,
         )
 
     def _on_mouse_press(
@@ -1006,7 +1098,7 @@ class MapCanvas(FigureCanvasQTAgg):
             column,
         )
 
-        if self._inspection_background is not None:
+        if self._inspection_background_enabled:
             if grid.crs is None:
                 return
 
