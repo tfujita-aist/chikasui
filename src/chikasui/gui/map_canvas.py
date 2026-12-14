@@ -64,6 +64,34 @@ class CellInspection:
     selected: bool
 
 
+@dataclass(frozen=True)
+class MapViewState:
+    """Saved map-axis limits in the current display coordinates."""
+
+    xmin: float
+    xmax: float
+    ymin: float
+    ymax: float
+
+    def validate(self) -> None:
+        """Validate the viewport limits."""
+        values = (
+            self.xmin,
+            self.xmax,
+            self.ymin,
+            self.ymax,
+        )
+
+        if not all(np.isfinite(value) for value in values):
+            raise ValueError("Map viewport limits must be finite.")
+
+        if self.xmax <= self.xmin:
+            raise ValueError("Map viewport X maximum must exceed minimum.")
+
+        if self.ymax <= self.ymin:
+            raise ValueError("Map viewport Y maximum must exceed minimum.")
+
+
 class MapCanvas(FigureCanvasQTAgg):
     cell_inspected = Signal(object)
 
@@ -79,6 +107,7 @@ class MapCanvas(FigureCanvasQTAgg):
 
         self._colorbar = None
         self._colorbar_axes = None
+        self._viewport_key: tuple | None = None
         self._attribution_font = _japanese_font_properties()
 
         # Reserve ordinary outer margins. The colorbar is attached
@@ -106,6 +135,47 @@ class MapCanvas(FigureCanvasQTAgg):
             self._on_mouse_click,
         )
 
+    def current_viewport(
+        self,
+    ) -> MapViewState:
+        """Return the current map-axis limits."""
+        xmin, xmax = self.axes.get_xlim()
+        ymin, ymax = self.axes.get_ylim()
+
+        viewport = MapViewState(
+            xmin=float(xmin),
+            xmax=float(xmax),
+            ymin=float(ymin),
+            ymax=float(ymax),
+        )
+        viewport.validate()
+
+        return viewport
+
+    def set_viewport(
+        self,
+        viewport: MapViewState,
+    ) -> None:
+        """Apply map-axis limits without changing model coordinates."""
+        viewport.validate()
+
+        self.axes.set_xlim(
+            viewport.xmin,
+            viewport.xmax,
+        )
+        self.axes.set_ylim(
+            viewport.ymin,
+            viewport.ymax,
+        )
+
+        self.draw_idle()
+
+    def reset_viewport(
+        self,
+    ) -> None:
+        """Forget the previous viewport identity."""
+        self._viewport_key = None
+
     def _remove_colorbar(self) -> None:
         """Remove the current colorbar and its associated axes."""
         if self._colorbar is not None:
@@ -114,6 +184,34 @@ class MapCanvas(FigureCanvasQTAgg):
 
         self._colorbar = None
         self._colorbar_axes = None
+
+    @staticmethod
+    def _make_viewport_key(
+        values: np.ndarray,
+        grid: GridDefinition | None,
+        background: TileMosaic | None,
+    ) -> tuple:
+        """Identify the geometry and display CRS of a map."""
+        if grid is None:
+            return (
+                "array",
+                tuple(values.shape),
+            )
+
+        display_crs = WEB_MERCATOR_CRS if background is not None else grid.crs
+
+        return (
+            "model-grid",
+            id(grid),
+            grid.nrow,
+            grid.ncol,
+            grid.xorigin,
+            grid.yorigin,
+            grid.angrot,
+            grid.crs,
+            display_crs,
+            background is not None,
+        )
 
     def show_array(
         self,
@@ -132,7 +230,6 @@ class MapCanvas(FigureCanvasQTAgg):
         background_opacity: float = 1.0,
         colorbar_extend: str = "neither",
     ) -> None:
-        self._remove_colorbar()
 
         if not 0.0 <= fill_opacity <= 1.0:
             raise ValueError("Fill opacity must be between 0 and 1.")
@@ -151,9 +248,6 @@ class MapCanvas(FigureCanvasQTAgg):
         }:
             raise ValueError("Colorbar extend must be neither, min, max, or both.")
 
-        self.axes.clear()
-        self.axes.set_anchor("W")
-
         raw_values = np.asarray(
             values,
             dtype=float,
@@ -171,6 +265,26 @@ class MapCanvas(FigureCanvasQTAgg):
 
             if grid.crs is None:
                 raise ValueError("The model grid must have a CRS when displaying a background map.")
+
+        viewport_key = self._make_viewport_key(
+            raw_values,
+            grid,
+            background,
+        )
+
+        previous_viewport = None
+
+        if self._viewport_key == viewport_key:
+            try:
+                previous_viewport = self.current_viewport()
+            except ValueError:
+                previous_viewport = None
+
+        self._remove_colorbar()
+        self.axes.clear()
+        self.axes.set_anchor("W")
+
+        self._viewport_key = viewport_key
 
         self._inspection_grid = grid
         self._inspection_values = raw_values
@@ -206,6 +320,9 @@ class MapCanvas(FigureCanvasQTAgg):
                     "equal",
                     adjustable="box",
                 )
+
+            if previous_viewport is not None:
+                self.set_viewport(previous_viewport)
 
             self.draw_idle()
             return
@@ -419,6 +536,9 @@ class MapCanvas(FigureCanvasQTAgg):
         if tick_interval is not None and tick_interval > 0.0 and not log_scale:
             self._colorbar.locator = MultipleLocator(tick_interval)
             self._colorbar.update_ticks()
+
+        if previous_viewport is not None:
+            self.set_viewport(previous_viewport)
 
         self.draw_idle()
 

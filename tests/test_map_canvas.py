@@ -13,6 +13,7 @@ from chikasui.core.models import GridDefinition
 from chikasui.gui.map_canvas import (
     FALLBACK_ATTRIBUTION,
     MapCanvas,
+    MapViewState,
     _colormap_with_opacity,
 )
 from chikasui.spatial.tile_mosaic import (
@@ -1176,3 +1177,223 @@ def test_show_array_rejects_invalid_colorbar_extend(
             contours=False,
             colorbar_extend="invalid",
         )
+
+
+def test_viewport_is_preserved_across_redraws(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    grid = make_test_grid()
+
+    first = np.arange(
+        6,
+        dtype=float,
+    ).reshape(2, 3)
+
+    second = first + 100.0
+
+    canvas.show_array(
+        first,
+        title="First",
+        contours=False,
+        grid=grid,
+    )
+
+    viewport = MapViewState(
+        xmin=110.0,
+        xmax=140.0,
+        ymin=205.0,
+        ymax=215.0,
+    )
+
+    canvas.set_viewport(viewport)
+
+    canvas.show_array(
+        second,
+        title="Second",
+        contours=False,
+        grid=grid,
+    )
+
+    actual = canvas.current_viewport()
+
+    assert actual.xmin == pytest.approx(viewport.xmin)
+    assert actual.xmax == pytest.approx(viewport.xmax)
+    assert actual.ymin == pytest.approx(viewport.ymin)
+    assert actual.ymax == pytest.approx(viewport.ymax)
+
+
+def test_viewport_resets_for_new_grid(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    first_grid = make_test_grid()
+
+    values = np.arange(
+        6,
+        dtype=float,
+    ).reshape(2, 3)
+
+    canvas.show_array(
+        values,
+        title="First grid",
+        contours=False,
+        grid=first_grid,
+    )
+
+    canvas.set_viewport(
+        MapViewState(
+            xmin=110.0,
+            xmax=140.0,
+            ymin=205.0,
+            ymax=215.0,
+        )
+    )
+
+    second_grid = first_grid.with_spatial_reference(
+        xorigin=500.0,
+        yorigin=600.0,
+        angrot=30.0,
+        crs="EPSG:6677",
+    )
+
+    canvas.show_array(
+        values,
+        title="Second grid",
+        contours=False,
+        grid=second_grid,
+    )
+
+    expected = second_grid.extent
+    actual = canvas.current_viewport()
+
+    assert actual.xmin == pytest.approx(expected[0])
+    assert actual.xmax == pytest.approx(expected[1])
+    assert actual.ymin == pytest.approx(expected[2])
+    assert actual.ymax == pytest.approx(expected[3])
+
+
+def test_viewport_is_preserved_when_colormap_changes(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    grid = make_test_grid()
+
+    values = np.arange(
+        6,
+        dtype=float,
+    ).reshape(2, 3)
+
+    canvas.show_array(
+        values,
+        title="Viridis",
+        contours=False,
+        grid=grid,
+        colormap="viridis",
+    )
+
+    viewport = MapViewState(
+        xmin=115.0,
+        xmax=135.0,
+        ymin=205.0,
+        ymax=215.0,
+    )
+
+    canvas.set_viewport(viewport)
+
+    canvas.show_array(
+        values,
+        title="Plasma",
+        contours=False,
+        grid=grid,
+        colormap="plasma",
+    )
+
+    actual = canvas.current_viewport()
+
+    assert actual == viewport
+
+
+def test_viewport_is_preserved_when_all_values_are_masked(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    grid = make_test_grid()
+
+    values = np.arange(
+        6,
+        dtype=float,
+    ).reshape(2, 3)
+
+    canvas.show_array(
+        values,
+        title="Valid values",
+        contours=False,
+        grid=grid,
+    )
+
+    viewport = MapViewState(
+        xmin=110.0,
+        xmax=140.0,
+        ymin=205.0,
+        ymax=215.0,
+    )
+
+    canvas.set_viewport(viewport)
+
+    canvas.show_array(
+        np.full(
+            (2, 3),
+            np.nan,
+        ),
+        title="All masked",
+        contours=False,
+        grid=grid,
+    )
+
+    assert canvas.current_viewport() == viewport
+
+
+@pytest.mark.parametrize(
+    "viewport",
+    [
+        MapViewState(
+            xmin=10.0,
+            xmax=5.0,
+            ymin=0.0,
+            ymax=10.0,
+        ),
+        MapViewState(
+            xmin=0.0,
+            xmax=10.0,
+            ymin=5.0,
+            ymax=5.0,
+        ),
+        MapViewState(
+            xmin=np.nan,
+            xmax=10.0,
+            ymin=0.0,
+            ymax=10.0,
+        ),
+    ],
+)
+def test_invalid_viewport_is_rejected(
+    qtbot,
+    viewport,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    with pytest.raises(
+        ValueError,
+        match="viewport",
+    ):
+        canvas.set_viewport(viewport)
