@@ -1492,3 +1492,62 @@ def test_background_tiles_ready_applies_first_mosaic(
 
     assert applied == [mosaic]
     assert window.background_mosaic is mosaic
+
+
+def test_fit_map_to_model_uses_grid_extent(
+    qtbot,
+    monkeypatch,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    window.model_grid = make_grid()
+
+    none_index = window.background_combo.findData(BACKGROUND_NONE_KEY)
+
+    blocked = window.background_combo.blockSignals(True)
+    window.background_combo.setCurrentIndex(none_index)
+    window.background_combo.blockSignals(blocked)
+
+    fitted_extents = []
+
+    monkeypatch.setattr(
+        window.canvas,
+        "fit_to_extent",
+        lambda extent: fitted_extents.append(extent),
+    )
+
+    window.fit_map_to_model()
+
+    assert fitted_extents == [window.model_grid.extent]
+
+
+def test_fit_map_to_result_array(
+    qtbot,
+    monkeypatch,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    window.model_grid = None
+
+    window.current_array = np.zeros((10, 20))
+
+    fitted_extents = []
+
+    monkeypatch.setattr(
+        window.canvas,
+        "fit_to_extent",
+        lambda extent: fitted_extents.append(extent),
+    )
+
+    window.fit_map_to_model()
+
+    assert fitted_extents == [
+        (
+            -0.5,
+            19.5,
+            9.5,
+            -0.5,
+        )
+    ]

@@ -1842,3 +1842,58 @@ def test_first_background_mosaic_preserves_viewport(
     assert canvas.current_viewport() == before
     assert canvas._background_image_artist is not None
     assert canvas._background_attribution_artist is not None
+
+
+def test_fit_to_extent_updates_viewport(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    canvas.show_array(
+        np.arange(6).reshape(2, 3),
+        title="Fit test",
+        contours=False,
+    )
+
+    extent = (
+        100.0,
+        200.0,
+        300.0,
+        400.0,
+    )
+
+    canvas.fit_to_extent(extent)
+
+    viewport = canvas.current_viewport()
+
+    assert viewport.xmin == pytest.approx(100.0)
+    assert viewport.xmax == pytest.approx(200.0)
+    assert viewport.ymin == pytest.approx(300.0)
+    assert viewport.ymax == pytest.approx(400.0)
+
+
+def test_fit_to_extent_emits_viewport_changed(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    canvas.show_array(
+        np.arange(6).reshape(2, 3),
+        title="Fit signal",
+        contours=False,
+    )
+
+    with qtbot.waitSignal(
+        canvas.viewport_changed,
+        timeout=1000,
+    ):
+        canvas.fit_to_extent(
+            (
+                0.0,
+                100.0,
+                0.0,
+                100.0,
+            )
+        )

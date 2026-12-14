@@ -1032,6 +1032,17 @@ class MainWindow(QMainWindow):
         self.main_toolbar.addAction(self.stop_action)
 
         self.view_menu = self.menuBar().addMenu("&View")
+
+        self.fit_map_action = QAction(
+            "Fit to Model",
+            self,
+        )
+        self.fit_map_action.setShortcut("Ctrl+Home")
+        self.fit_map_action.triggered.connect(self.fit_map_to_model)
+
+        self.view_menu.addAction(self.fit_map_action)
+        self.view_menu.addSeparator()
+
         self.properties_view_action = self.properties_dock.toggleViewAction()
         self.properties_view_action.setText("Properties")
         self.view_menu.addAction(self.properties_view_action)
@@ -1406,6 +1417,53 @@ class MainWindow(QMainWindow):
         )
 
         self.settings.sync()
+
+    def fit_map_to_model(
+        self,
+    ) -> None:
+        """Fit the map to the full model or result extent."""
+        if self.model_grid is not None:
+            if self._selected_tile_provider() is not None:
+                if self.model_grid.crs is None:
+                    self.statusBar().showMessage(
+                        "A model CRS is required for background map display.",
+                        5000,
+                    )
+                    return
+
+                try:
+                    extent = transform_grid_extent(
+                        self.model_grid,
+                        target_crs=WEB_MERCATOR_CRS,
+                    )
+                except CoordinateTransformError as exc:
+                    self.statusBar().showMessage(
+                        str(exc),
+                        5000,
+                    )
+                    return
+            else:
+                extent = self.model_grid.extent
+
+        elif self.current_array is not None:
+            rows, columns = self.current_array.shape
+
+            extent = (
+                -0.5,
+                float(columns) - 0.5,
+                float(rows) - 0.5,
+                -0.5,
+            )
+
+        else:
+            return
+
+        self.canvas.fit_to_extent(extent)
+
+        self.statusBar().showMessage(
+            "Map fitted to full extent.",
+            3000,
+        )
 
     def reset_window_layout(self) -> None:
         """Restore the default dock and toolbar layout."""

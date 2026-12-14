@@ -209,6 +209,27 @@ class MapCanvas(FigureCanvasQTAgg):
         """Forget the previous viewport identity."""
         self._viewport_key = None
 
+    def fit_to_extent(
+        self,
+        extent: tuple[float, float, float, float],
+    ) -> None:
+        """Fit the map to the supplied extent."""
+        xmin, xmax, ymin, ymax = extent
+
+        viewport = MapViewState(
+            xmin=float(xmin),
+            xmax=float(xmax),
+            ymin=float(ymin),
+            ymax=float(ymax),
+        )
+
+        viewport.validate()
+
+        self.set_viewport(
+            viewport,
+            notify=True,
+        )
+
     def replace_background_mosaic(
         self,
         mosaic: TileMosaic,
