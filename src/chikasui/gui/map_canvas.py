@@ -18,10 +18,16 @@ from matplotlib.figure import Figure
 from matplotlib.font_manager import (
     FontProperties,
 )
-from matplotlib.patches import Polygon
+from matplotlib.patches import (
+    Polygon,
+    Rectangle,
+)
 from matplotlib.ticker import MaxNLocator, MultipleLocator
 from mpl_toolkits.axes_grid1 import make_axes_locatable
-from PySide6.QtCore import Signal
+from PySide6.QtCore import (
+    Qt,
+    Signal,
+)
 
 from chikasui.core.models import GridDefinition
 from chikasui.spatial.tile_mosaic import (
@@ -95,6 +101,8 @@ class MapViewState:
 class MapCanvas(FigureCanvasQTAgg):
     cell_inspected = Signal(object)
     viewport_changed = Signal(object)
+    window_selection_finished = Signal(object)
+    window_selection_cancelled = Signal()
 
     def __init__(self):
         self.figure = Figure()
@@ -136,6 +144,12 @@ class MapCanvas(FigureCanvasQTAgg):
 
         self._mouse_dragging = False
 
+        self._window_selection_active = False
+
+        self._window_selection_start: tuple[float, float] | None = None
+
+        self._window_selection_rectangle: Rectangle | None = None
+
         self._drag_threshold_pixels = 5.0
         self._zoom_factor = 1.2
 
@@ -157,6 +171,11 @@ class MapCanvas(FigureCanvasQTAgg):
         self.mpl_connect(
             "scroll_event",
             self._on_mouse_scroll,
+        )
+
+        self.mpl_connect(
+            "key_press_event",
+            self._on_key_press,
         )
 
         self._background_image_artist = None
@@ -251,6 +270,44 @@ class MapCanvas(FigureCanvasQTAgg):
             viewport,
             notify=True,
         )
+
+    def start_window_selection(
+        self,
+    ) -> None:
+        """Enter rectangle-based window selection mode."""
+        if self._window_selection_rectangle is not None:
+            self._window_selection_rectangle.remove()
+            self._window_selection_rectangle = None
+
+        self._window_selection_start = None
+        self._window_selection_active = True
+
+        self.setCursor(Qt.CrossCursor)
+        self.draw_idle()
+
+    def _end_window_selection(
+        self,
+    ) -> None:
+        """Clear rectangle-selection state without emitting signals."""
+        self._window_selection_active = False
+        self._window_selection_start = None
+
+        if self._window_selection_rectangle is not None:
+            self._window_selection_rectangle.remove()
+            self._window_selection_rectangle = None
+
+        self.unsetCursor()
+        self.draw_idle()
+
+    def cancel_window_selection(
+        self,
+    ) -> None:
+        """Cancel rectangle selection and notify listeners."""
+        if not self._window_selection_active:
+            return
+
+        self._end_window_selection()
+        self.window_selection_cancelled.emit()
 
     def replace_background_mosaic(
         self,
@@ -903,6 +960,10 @@ class MapCanvas(FigureCanvasQTAgg):
         event,
     ) -> None:
         """Handle map panning or ordinary cell hovering."""
+        if self._window_selection_active:
+            self._update_window_rectangle(event)
+            return
+
         if self._mouse_press_position is not None:
             self._update_mouse_drag(event)
             return
@@ -989,6 +1050,10 @@ class MapCanvas(FigureCanvasQTAgg):
         event,
     ) -> None:
         """Complete a click or end a map-pan operation."""
+        if self._window_selection_active:
+            self._finish_window_rectangle(event)
+            return
+
         if self._mouse_press_position is None:
             return
 
@@ -1057,6 +1122,10 @@ class MapCanvas(FigureCanvasQTAgg):
         event,
     ) -> None:
         """Record the starting point of a possible click or pan."""
+        if self._window_selection_active:
+            self._start_window_rectangle(event)
+            return
+
         if (
             event.button != 1
             or event.inaxes is not self.axes
@@ -1078,6 +1147,160 @@ class MapCanvas(FigureCanvasQTAgg):
         self._pan_start_viewport = self.current_viewport()
 
         self._mouse_dragging = False
+
+    def _on_key_press(
+        self,
+        event,
+    ) -> None:
+        """Cancel rectangle selection when Escape is pressed."""
+        if self._window_selection_active and event.key == "escape":
+            self.cancel_window_selection()
+
+    def _start_window_rectangle(
+        self,
+        event,
+    ) -> None:
+        """Start drawing a map-window selection rectangle."""
+        if (
+            event.button != 1
+            or event.inaxes is not self.axes
+            or event.xdata is None
+            or event.ydata is None
+        ):
+            return
+
+        start_x = float(event.xdata)
+        start_y = float(event.ydata)
+
+        self._window_selection_start = (
+            start_x,
+            start_y,
+        )
+
+        if self._window_selection_rectangle is not None:
+            self._window_selection_rectangle.remove()
+
+        self._window_selection_rectangle = Rectangle(
+            (start_x, start_y),
+            0.0,
+            0.0,
+            facecolor="#3399ff",
+            edgecolor="#0066cc",
+            linewidth=1.5,
+            linestyle="--",
+            alpha=0.25,
+            zorder=30,
+        )
+
+        self.axes.add_patch(self._window_selection_rectangle)
+
+        self.draw_idle()
+
+    def _update_window_rectangle(
+        self,
+        event,
+    ) -> None:
+        """Update the rectangle while the mouse is dragged."""
+        if self._window_selection_start is None:
+            return
+
+        rectangle = self._window_selection_rectangle
+
+        if rectangle is None:
+            return
+
+        if event.x is None or event.y is None:
+            return
+
+        current_x, current_y = self.axes.transData.inverted().transform(
+            (
+                float(event.x),
+                float(event.y),
+            )
+        )
+
+        start_x, start_y = self._window_selection_start
+
+        minimum_x = min(
+            start_x,
+            float(current_x),
+        )
+        minimum_y = min(
+            start_y,
+            float(current_y),
+        )
+
+        width = abs(float(current_x) - start_x)
+        height = abs(float(current_y) - start_y)
+
+        rectangle.set_xy(
+            (
+                minimum_x,
+                minimum_y,
+            )
+        )
+        rectangle.set_width(width)
+        rectangle.set_height(height)
+
+        self.draw_idle()
+
+    def _finish_window_rectangle(
+        self,
+        event,
+    ) -> None:
+        """Finish selecting a rectangular map window."""
+        if event.button != 1:
+            return
+
+        if self._window_selection_start is None:
+            return
+
+        if event.x is None or event.y is None:
+            return
+
+        start_x, start_y = self._window_selection_start
+
+        end_x, end_y = self.axes.transData.inverted().transform(
+            (
+                float(event.x),
+                float(event.y),
+            )
+        )
+
+        minimum_x = min(
+            start_x,
+            float(end_x),
+        )
+        maximum_x = max(
+            start_x,
+            float(end_x),
+        )
+
+        minimum_y = min(
+            start_y,
+            float(end_y),
+        )
+        maximum_y = max(
+            start_y,
+            float(end_y),
+        )
+
+        self._end_window_selection()
+
+        if maximum_x - minimum_x <= 0.0 or maximum_y - minimum_y <= 0.0:
+            self.window_selection_cancelled.emit()
+            return
+
+        viewport = MapViewState(
+            xmin=minimum_x,
+            xmax=maximum_x,
+            ymin=minimum_y,
+            ymax=maximum_y,
+        )
+
+        self.fit_to_boundaries(viewport)
+
+        self.window_selection_finished.emit(viewport)
 
     def _on_mouse_click(
         self,

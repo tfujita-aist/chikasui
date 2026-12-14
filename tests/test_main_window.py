@@ -1608,3 +1608,66 @@ def test_set_window_boundaries_applies_selected_extent(
     window.set_window_boundaries()
 
     assert applied == [requested]
+
+
+def test_select_window_action_exists(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert window.select_window_action.text() == "Select Window by Rectangle"
+    assert window.select_window_action.isCheckable()
+
+
+def test_select_window_action_toggles_mode(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    window.select_window_action.setChecked(True)
+    window.toggle_window_selection(True)
+
+    assert window.canvas._window_selection_active
+
+    window.toggle_window_selection(False)
+
+    assert not window.canvas._window_selection_active
+
+
+def test_cancel_window_selection_action_starts_disabled(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert not (window.cancel_window_selection_action.isEnabled())
+
+
+def test_window_selection_enables_escape_action(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    window.select_window_action.setChecked(True)
+    window.toggle_window_selection(True)
+
+    assert window.cancel_window_selection_action.isEnabled()
+
+
+def test_escape_action_cancels_window_selection(
+    qtbot,
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    window.select_window_action.setChecked(True)
+    window.toggle_window_selection(True)
+
+    window.cancel_window_selection_action.trigger()
+
+    assert not window.canvas._window_selection_active
+    assert not window.select_window_action.isChecked()
+    assert not window.cancel_window_selection_action.isEnabled()

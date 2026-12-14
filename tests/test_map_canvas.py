@@ -1961,3 +1961,139 @@ def test_window_boundaries_survive_redraw(
 
     assert canvas.current_viewport() == requested
     assert canvas.axes.get_aspect() == 1.0
+
+
+def test_window_selection_mode_starts(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    canvas.start_window_selection()
+
+    assert canvas._window_selection_active
+
+
+def test_rectangle_selection_applies_boundaries(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    canvas.show_array(
+        np.arange(6).reshape(2, 3),
+        title="Rectangle selection",
+        contours=False,
+    )
+
+    canvas.start_window_selection()
+
+    start_x, start_y = canvas.axes.transData.transform(
+        (
+            0.0,
+            0.0,
+        )
+    )
+
+    end_x, end_y = canvas.axes.transData.transform(
+        (
+            1.0,
+            1.0,
+        )
+    )
+
+    canvas._on_mouse_press(
+        SimpleNamespace(
+            button=1,
+            inaxes=canvas.axes,
+            xdata=0.0,
+            ydata=0.0,
+            x=float(start_x),
+            y=float(start_y),
+        )
+    )
+
+    canvas._on_mouse_move(
+        SimpleNamespace(
+            inaxes=canvas.axes,
+            x=float(end_x),
+            y=float(end_y),
+            xdata=1.0,
+            ydata=1.0,
+        )
+    )
+
+    canvas._on_mouse_release(
+        SimpleNamespace(
+            button=1,
+            inaxes=canvas.axes,
+            x=float(end_x),
+            y=float(end_y),
+        )
+    )
+
+    viewport = canvas.current_viewport()
+
+    assert viewport.xmin == pytest.approx(0.0)
+    assert viewport.xmax == pytest.approx(1.0)
+    assert viewport.ymin == pytest.approx(0.0)
+    assert viewport.ymax == pytest.approx(1.0)
+
+    assert not canvas._window_selection_active
+
+
+def test_escape_cancels_window_selection(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    canvas.start_window_selection()
+
+    canvas._on_key_press(SimpleNamespace(key="escape"))
+
+    assert not canvas._window_selection_active
+    assert canvas._window_selection_rectangle is None
+
+
+def test_rectangle_completion_does_not_emit_cancelled(
+    qtbot,
+):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+
+    canvas.show_array(
+        np.arange(6).reshape(2, 3),
+        title="Rectangle signals",
+        contours=False,
+    )
+
+    cancelled = []
+    finished = []
+
+    canvas.window_selection_cancelled.connect(lambda: cancelled.append(True))
+    canvas.window_selection_finished.connect(lambda viewport: finished.append(viewport))
+
+    canvas.start_window_selection()
+
+    canvas._start_window_rectangle(
+        SimpleNamespace(
+            button=1,
+            inaxes=canvas.axes,
+            xdata=0.0,
+            ydata=0.0,
+        )
+    )
+
+    end_x, end_y = canvas.axes.transData.transform((1.0, 1.0))
+
+    canvas._finish_window_rectangle(
+        SimpleNamespace(
+            button=1,
+            x=float(end_x),
+            y=float(end_y),
+        )
+    )
+
+    assert len(finished) == 1
+    assert cancelled == []

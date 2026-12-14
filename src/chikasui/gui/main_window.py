@@ -54,6 +54,7 @@ from chikasui.gui.dialogs.window_boundaries import (
 from chikasui.gui.map_canvas import (
     CellInspection,
     MapCanvas,
+    MapViewState,
 )
 from chikasui.gui.scientific_spinbox import ScientificDoubleSpinBox
 from chikasui.readers.detect import open_result
@@ -742,6 +743,9 @@ class MainWindow(QMainWindow):
     def _build_ui(self):
         self.canvas = MapCanvas()
 
+        self.canvas.window_selection_finished.connect(self._on_window_selection_finished)
+        self.canvas.window_selection_cancelled.connect(self._on_window_selection_cancelled)
+
         self.canvas.cell_inspected.connect(self._show_cell_status)
 
         self.log = QPlainTextEdit()
@@ -1053,6 +1057,26 @@ class MainWindow(QMainWindow):
         self.set_window_boundaries_action.triggered.connect(self.set_window_boundaries)
 
         self.view_menu.addAction(self.set_window_boundaries_action)
+
+        self.select_window_action = QAction(
+            "Select Window by Rectangle",
+            self,
+        )
+        self.select_window_action.setCheckable(True)
+        self.select_window_action.triggered.connect(self.toggle_window_selection)
+
+        self.view_menu.addAction(self.select_window_action)
+
+        self.cancel_window_selection_action = QAction(
+            "Cancel Window Selection",
+            self,
+        )
+        self.cancel_window_selection_action.setShortcut(Qt.Key_Escape)
+        self.cancel_window_selection_action.setShortcutContext(Qt.ApplicationShortcut)
+        self.cancel_window_selection_action.setEnabled(False)
+        self.cancel_window_selection_action.triggered.connect(self.cancel_window_selection)
+        self.addAction(self.cancel_window_selection_action)
+
         self.view_menu.addSeparator()
 
         self.properties_view_action = self.properties_dock.toggleViewAction()
@@ -1515,6 +1539,54 @@ class MainWindow(QMainWindow):
             "Map window boundaries updated.",
             3000,
         )
+
+    def toggle_window_selection(
+        self,
+        checked: bool,
+    ) -> None:
+        """Enable or disable rectangle-based window selection."""
+        if checked:
+            self.canvas.start_window_selection()
+            self.cancel_window_selection_action.setEnabled(True)
+            self.statusBar().showMessage("Drag a rectangle on the map. Press Esc to cancel.")
+        else:
+            self.canvas.cancel_window_selection()
+            self.cancel_window_selection_action.setEnabled(False)
+            self.statusBar().clearMessage()
+
+    def cancel_window_selection(
+        self,
+    ) -> None:
+        """Cancel rectangle selection and restore normal interaction."""
+        if not self.canvas._window_selection_active:
+            return
+
+        self.canvas.cancel_window_selection()
+
+    def _on_window_selection_finished(
+        self,
+        viewport: MapViewState,
+    ) -> None:
+        """Restore normal interaction after rectangle selection."""
+        self.select_window_action.setChecked(False)
+        self.cancel_window_selection_action.setEnabled(False)
+
+        self.statusBar().showMessage(
+            (
+                "Window boundaries selected: "
+                f"X={viewport.xmin:.3f}..{viewport.xmax:.3f}, "
+                f"Y={viewport.ymin:.3f}..{viewport.ymax:.3f}"
+            ),
+            5000,
+        )
+
+    def _on_window_selection_cancelled(
+        self,
+    ) -> None:
+        """Restore actions after rectangle selection is cancelled."""
+        self.select_window_action.setChecked(False)
+        self.cancel_window_selection_action.setEnabled(False)
+        self.statusBar().clearMessage()
 
     def reset_window_layout(self) -> None:
         """Restore the default dock and toolbar layout."""
