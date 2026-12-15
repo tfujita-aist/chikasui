@@ -9,6 +9,7 @@ from matplotlib import (
     font_manager,
 )
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+from matplotlib.collections import PolyCollection
 from matplotlib.colors import (
     Colormap,
     ListedColormap,
@@ -44,6 +45,7 @@ from chikasui.spatial.transform import (
     transform_grid_centers,
     transform_grid_edges,
 )
+from chikasui.visualization.orthogonal_sections import SectionGeometry
 from chikasui.visualization.view_rotation import (
     normalize_rotation_degrees,
     unrotate_points,
@@ -819,6 +821,62 @@ class MapCanvas(FigureCanvasQTAgg):
         if previous_viewport is not None:
             self.set_viewport(previous_viewport)
 
+        self._apply_map_artist_rotation()
+        self.draw_idle()
+
+    def show_section(
+        self,
+        section: SectionGeometry,
+        *,
+        title: str,
+        colormap="viridis",
+        minimum=None,
+        maximum=None,
+        log_scale=False,
+        fill_opacity=1.0,
+        colorbar_extend="neither",
+    ) -> None:
+        """Render an orthogonal vertical section with equal horizontal/vertical scale."""
+        previous = (
+            self.current_viewport()
+            if self._viewport_key == ("section", section.plane, section.index)
+            else None
+        )
+        self._remove_colorbar()
+        self.axes.clear()
+        self._background_image_artist = None
+        self._inspection_background_enabled = False
+        self._inspection_grid = None
+        self._inspection_values = None
+        self._selected_cell = None
+        self._highlight_patch = None
+        self._viewport_key = ("section", section.plane, section.index)
+        self._section_extent = section.extent
+        valid = section.values[np.isfinite(section.values)]
+        cmap = _colormap_with_opacity(colormap, fill_opacity)
+        collection = PolyCollection(
+            section.polygons, edgecolors="0.3", linewidths=0.4, cmap=cmap, zorder=2
+        )
+        if valid.size:
+            collection.set_norm(self._make_norm(valid, log_scale, minimum, maximum))
+        collection.set_array(np.ma.masked_invalid(section.values))
+        self.axes.add_collection(collection)
+        self.axes.set_xlim(section.extent[0], section.extent[1])
+        self.axes.set_ylim(section.extent[2], section.extent[3])
+        self.axes.set_aspect("equal", adjustable="box")
+        self.axes.set_anchor("W")
+        self.axes.set_xlabel("Distance along section")
+        self.axes.set_ylabel("Elevation")
+        self.axes.set_title(title)
+        if valid.size:
+            divider = make_axes_locatable(self.axes)
+            self._colorbar_axes = divider.append_axes("right", size="4%", pad=0.12)
+            self._colorbar = self.figure.colorbar(
+                collection, cax=self._colorbar_axes, extend=colorbar_extend
+            )
+            self._colorbar.set_label("Value")
+        if previous is not None:
+            self.set_viewport(previous)
         self._apply_map_artist_rotation()
         self.draw_idle()
 

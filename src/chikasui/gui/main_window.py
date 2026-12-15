@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -109,6 +110,7 @@ from chikasui.visualization.colormaps import (
     AxisScale,
     CustomColorScale,
 )
+from chikasui.visualization.orthogonal_sections import extract_section
 from chikasui.visualization.settings import (
     ColorScaleSettings,
 )
@@ -117,7 +119,7 @@ from chikasui.visualization.value_filter import (
     ValueVisibilityFilter,
     apply_value_visibility_filter,
 )
-from chikasui.visualization.view_state import View2DState
+from chikasui.visualization.view_state import View2DState, ViewPlane
 
 WINDOW_STATE_VERSION = 1
 
@@ -196,6 +198,8 @@ class MainWindow(QMainWindow):
         self.result = None
         self.current_array: np.ndarray | None = None
         self.result_summary_cache = None
+        self._section_plane = "top"
+        self._section_index = 0
         self.model_grid: GridDefinition | None = None
         self.original_model_grid: GridDefinition | None = None
         self.model_grid_path: Path | None = None
@@ -1110,6 +1114,19 @@ class MainWindow(QMainWindow):
         self.reset_view_rotation_action = QAction("Reset View Orientation", self)
         self.reset_view_rotation_action.triggered.connect(self.reset_map_view_rotation)
         self.view_menu.addAction(self.reset_view_rotation_action)
+        self.view_menu.addSeparator()
+        self.section_view_actions = {}
+        for plane, label in (
+            ("top", "2D Top (+Z)"),
+            ("front", "2D Front (+Y)..."),
+            ("side", "2D Side (+X)..."),
+        ):
+            action = QAction(label, self)
+            action.triggered.connect(
+                lambda _checked=False, direction=plane: self.set_2d_section(direction)
+            )
+            self.section_view_actions[plane] = action
+            self.view_menu.addAction(action)
 
         self.view_menu.addSeparator()
         self.view_menu.addAction(self.camera_orientation_action)
@@ -1534,6 +1551,36 @@ class MainWindow(QMainWindow):
                 f"Elevation: {angles.elevation:.1f}° | Roll: {angles.roll:.1f}°"
             )
 
+    def set_2d_section(self, plane: str) -> None:
+        """Select top view or a numbered orthogonal vertical section."""
+        if plane not in {"top", "front", "side"}:
+            raise ValueError("Unknown 2D section plane.")
+        if plane != "top":
+            if self.model_grid is None:
+                QMessageBox.information(self, "Model grid required", "Open a model grid first.")
+                return
+            if self.result is None:
+                QMessageBox.information(self, "Result required", "Open a 3D result first.")
+                return
+            maximum = self.model_grid.nrow if plane == "front" else self.model_grid.ncol
+            selected, accepted = QInputDialog.getInt(
+                self,
+                "Select section",
+                "Row (1-based):" if plane == "front" else "Column (1-based):",
+                min(self._section_index + 1, maximum),
+                1,
+                maximum,
+            )
+            if not accepted:
+                return
+            self._section_index = selected - 1
+        self._section_plane = plane
+        self.canvas.reset_viewport()
+        self.canvas._view_2d = replace(self.canvas._view_2d, plane=ViewPlane(plane))
+        self.canvas.notify_view_orientation_changed()
+        self.tabs.setCurrentWidget(self.canvas)
+        self.refresh_view()
+
     def set_standard_3d_view(self, direction: str) -> None:
         """Apply a 3D orthogonal camera preset."""
         if self.tabs.currentWidget() is self.view3d:
@@ -1567,6 +1614,8 @@ class MainWindow(QMainWindow):
             self.select_window_action.setEnabled(False)
             self.rotate_view_action.setEnabled(False)
             self.reset_view_rotation_action.setEnabled(False)
+            for action in self.section_view_actions.values():
+                action.setEnabled(False)
             self.camera_orientation_action.setEnabled(self.view3d._plotter is not None)
             self.reset_3d_orientation_action.setEnabled(self.view3d._plotter is not None)
             for action in self.standard_view_actions.values():
@@ -1579,6 +1628,8 @@ class MainWindow(QMainWindow):
             self.select_window_action.setEnabled(True)
             self.rotate_view_action.setEnabled(True)
             self.reset_view_rotation_action.setEnabled(True)
+            for action in self.section_view_actions.values():
+                action.setEnabled(True)
             self.camera_orientation_action.setEnabled(False)
             self.reset_3d_orientation_action.setEnabled(False)
             for action in self.standard_view_actions.values():
@@ -1593,6 +1644,9 @@ class MainWindow(QMainWindow):
             self.view3d.fit_to_model()
             return
 
+        if self._section_plane != "top" and hasattr(self.canvas, "_section_extent"):
+            self.canvas.fit_to_extent(self.canvas._section_extent)
+            return
         if self.model_grid is not None:
             if self._selected_tile_provider() is not None:
                 if self.model_grid.crs is None:
@@ -2138,6 +2192,8 @@ class MainWindow(QMainWindow):
         _viewport,
     ) -> None:
         """Schedule a background update after viewport changes."""
+        if self._section_plane != "top":
+            return
         if self._selected_tile_provider() is None:
             return
 
@@ -2851,6 +2907,45 @@ class MainWindow(QMainWindow):
             return
         time = float(self.time_combo.currentData())
         array = np.asarray(self.result.get_array(time))
+        if self._section_plane != "top":
+            if self.model_grid is None or array.ndim != 3:
+                self.statusBar().showMessage(
+                    "Vertical sections require a model grid and 3D results.", 5000
+                )
+                return
+            values = np.asarray(array, dtype=float).copy()
+            values[~np.isfinite(values) | (np.abs(values) > 1.0e29)] = np.nan
+            if self.mask_value_check.isChecked():
+                values[np.isclose(values, self.mask_value_spin.value(), rtol=0.0, atol=1e-6)] = (
+                    np.nan
+                )
+            try:
+                visibility_filter = self._current_value_filter()
+            except ValueError as exc:
+                self.statusBar().showMessage(str(exc), 5000)
+                return
+            values = apply_value_visibility_filter(values, visibility_filter)
+            section = extract_section(
+                self.model_grid, values, self._section_plane, self._section_index
+            )
+            self.canvas.show_section(
+                section,
+                title=f"{self.result.metadata.label} | time={time:g} | "
+                f"{self._section_plane.title()} {self._section_index + 1}",
+                colormap=(
+                    self._selected_custom_scale().to_colormap(samples=2048)
+                    if self._selected_custom_scale() is not None
+                    else str(self.colormap_combo.currentData()).removeprefix(
+                        BUILTIN_COLORMAP_PREFIX
+                    )
+                ),
+                fill_opacity=self.fill_opacity_spin.value() / 100.0,
+            )
+            self.view_orientation_label.setText(
+                f"2D {self._section_plane.title()} {self._section_index + 1} | "
+                f"Rotation: {self.canvas.current_view_2d().rotation_degrees:.1f}°"
+            )
+            return
         if array.ndim == 3:
             layer = min(self.layer_spin.value() - 1, array.shape[0] - 1)
             view = array[layer]
