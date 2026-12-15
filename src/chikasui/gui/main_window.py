@@ -1118,6 +1118,21 @@ class MainWindow(QMainWindow):
         self.reset_3d_orientation_action.triggered.connect(self.reset_3d_view_orientation)
         self.view_menu.addAction(self.reset_3d_orientation_action)
 
+        self.view_menu.addSeparator()
+        self.standard_view_actions = {}
+        for key, label in (
+            ("top", "3D Top (+Z)"),
+            ("front", "3D Front (+Y)"),
+            ("side", "3D Side (+X)"),
+        ):
+            action = QAction(label, self)
+            action.setEnabled(False)
+            action.triggered.connect(
+                lambda _checked=False, direction=key: self.set_standard_3d_view(direction)
+            )
+            self.standard_view_actions[key] = action
+            self.view_menu.addAction(action)
+
         self.cancel_window_selection_action = QAction(
             "Cancel Window Selection",
             self,
@@ -1519,6 +1534,11 @@ class MainWindow(QMainWindow):
                 f"Elevation: {angles.elevation:.1f}° | Roll: {angles.roll:.1f}°"
             )
 
+    def set_standard_3d_view(self, direction: str) -> None:
+        """Apply a 3D orthogonal camera preset."""
+        if self.tabs.currentWidget() is self.view3d:
+            self.view3d.set_standard_view(direction)
+
     def reset_3d_view_orientation(self) -> None:
         """Reset 3D camera orientation to the default isometric view."""
         if self.tabs.currentWidget() is self.view3d:
@@ -1549,6 +1569,8 @@ class MainWindow(QMainWindow):
             self.reset_view_rotation_action.setEnabled(False)
             self.camera_orientation_action.setEnabled(self.view3d._plotter is not None)
             self.reset_3d_orientation_action.setEnabled(self.view3d._plotter is not None)
+            for action in self.standard_view_actions.values():
+                action.setEnabled(self.view3d._plotter is not None)
             if self.view3d._plotter is not None:
                 self._update_3d_camera_status(self.view3d.current_camera_angles())
         elif self.tabs.widget(index) is self.canvas:
@@ -1559,6 +1581,8 @@ class MainWindow(QMainWindow):
             self.reset_view_rotation_action.setEnabled(True)
             self.camera_orientation_action.setEnabled(False)
             self.reset_3d_orientation_action.setEnabled(False)
+            for action in self.standard_view_actions.values():
+                action.setEnabled(False)
             self._update_view_orientation_status(self.canvas.current_view_2d())
 
     def fit_map_to_model(

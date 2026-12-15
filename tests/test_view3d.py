@@ -70,3 +70,24 @@ def test_3d_reset_and_fit_have_distinct_camera_operations(qtbot):
     widget.reset_camera_orientation()
     assert operations == ["isometric", "fit", "render"]
     widget._plotter = None
+
+
+def test_standard_3d_camera_directions(qtbot):
+    from chikasui.gui.view3d import Model3DView
+    from chikasui.visualization.camera_orientation import camera_vectors
+
+    widget = Model3DView()
+    qtbot.addWidget(widget)
+    widget._displayed_grid = object()
+    widget._plotter = object()
+    applied = []
+    widget.set_camera_angles = applied.append
+    widget.fit_to_model = lambda: None
+    widget.set_standard_view("top")
+    widget.set_standard_view("front")
+    widget.set_standard_view("side")
+    assert len(applied) == 3
+    for angles, expected_axis in zip(applied, ((0, 0, 1), (0, 1, 0), (1, 0, 0)), strict=True):
+        position, _ = camera_vectors(angles, (0, 0, 0), 1)
+        np.testing.assert_allclose(position, expected_axis, atol=1e-12)
+    widget._plotter = None

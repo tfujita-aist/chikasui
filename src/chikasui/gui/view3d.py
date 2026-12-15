@@ -130,6 +130,20 @@ class Model3DView(QWidget):
         plotter.render()
         self._emit_camera_angles()
 
+    def set_standard_view(self, direction: str) -> None:
+        """View the model along +Z, +Y or +X without changing geometry."""
+        presets = {
+            "top": CameraAngles(0.0, 90.0, 0.0),
+            "front": CameraAngles(90.0, 0.0, 0.0),
+            "side": CameraAngles(0.0, 0.0, 0.0),
+        }
+        if direction not in presets:
+            raise ValueError("Unknown standard 3D view.")
+        if self._plotter is None or self._displayed_grid is None:
+            return
+        self.set_camera_angles(presets[direction])
+        self.fit_to_model()
+
     def reset_camera_orientation(self) -> None:
         """Restore the default isometric orientation and fit model bounds."""
         if self._plotter is None or self._displayed_grid is None:

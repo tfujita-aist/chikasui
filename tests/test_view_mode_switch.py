@@ -74,3 +74,27 @@ def test_reset_3d_orientation_routes_to_3d_view(qtbot, monkeypatch):
     monkeypatch.setattr(window.view3d, "reset_camera_orientation", lambda: calls.append(True))
     window.reset_3d_view_orientation()
     assert calls == [True]
+
+
+def test_standard_3d_view_actions_are_mode_specific(qtbot, monkeypatch):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert set(window.standard_view_actions) == {"top", "front", "side"}
+    assert all(not action.isEnabled() for action in window.standard_view_actions.values())
+    monkeypatch.setattr(window.view3d, "show_grid", lambda _grid: None)
+    window.set_display_mode("3d")
+    # Without an initialized VTK plotter, camera actions stay disabled.
+    assert all(not action.isEnabled() for action in window.standard_view_actions.values())
+    window.set_display_mode("2d")
+    assert all(not action.isEnabled() for action in window.standard_view_actions.values())
+
+
+def test_standard_3d_view_routes_to_renderer(qtbot, monkeypatch):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    monkeypatch.setattr(window.view3d, "show_grid", lambda _grid: None)
+    window.set_display_mode("3d")
+    called = []
+    monkeypatch.setattr(window.view3d, "set_standard_view", called.append)
+    window.set_standard_3d_view("front")
+    assert called == ["front"]
