@@ -6,9 +6,15 @@ This first renderer shows the model's cell geometry, not simulation scalars.
 from __future__ import annotations
 
 import numpy as np
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from chikasui.core.models import GridDefinition
+from chikasui.visualization.camera_orientation import (
+    CameraAngles,
+    angles_from_camera,
+    camera_vectors,
+)
 
 
 def grid_hexahedra(grid: GridDefinition) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -41,10 +47,13 @@ def grid_hexahedra(grid: GridDefinition) -> tuple[np.ndarray, np.ndarray, np.nda
 class Model3DView(QWidget):
     """Qt 3D viewer; create the OpenGL interactor only when requested."""
 
+    camera_changed = Signal(object)
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._layout = QVBoxLayout(self)
         self._plotter = None
+        self._displayed_grid = None
         self._notice = QLabel("Select 3D to initialize the model viewer.", self)
         self._layout.addWidget(self._notice)
 
@@ -64,6 +73,31 @@ class Model3DView(QWidget):
         self._plotter = plotter
         plotter.set_background("white")
         plotter.show_axes()
+        plotter.interactor.AddObserver("EndInteractionEvent", self._emit_camera_angles)
+
+    def current_camera_angles(self) -> CameraAngles:
+        if self._plotter is None:
+            raise RuntimeError("3D camera has not been initialized.")
+        camera = self._plotter.camera
+        return angles_from_camera(camera.position, camera.focal_point, camera.up)
+
+    def set_camera_angles(self, angles: CameraAngles) -> None:
+        if self._plotter is None:
+            raise RuntimeError("3D camera has not been initialized.")
+        camera = self._plotter.camera
+        target = tuple(camera.focal_point)
+        import numpy as np
+
+        distance = float(np.linalg.norm(np.asarray(camera.position) - np.asarray(target)))
+        position, up = camera_vectors(angles, target, distance)
+        camera.position = position
+        camera.up = up
+        self._plotter.render()
+        self._emit_camera_angles()
+
+    def _emit_camera_angles(self, *_args) -> None:
+        if self._plotter is not None:
+            self.camera_changed.emit(self.current_camera_angles())
 
     def show_grid(self, grid: GridDefinition | None) -> None:
         if grid is None:
@@ -73,6 +107,9 @@ class Model3DView(QWidget):
                 self._plotter.clear()
             return
         self.initialize()
+        if grid is self._displayed_grid:
+            self._emit_camera_angles()
+            return
         plotter = self._plotter
         assert plotter is not None
         plotter.clear()
@@ -89,7 +126,26 @@ class Model3DView(QWidget):
             edge_color="dimgray",
         )
         plotter.reset_camera()
+        self._displayed_grid = grid
         plotter.render()
+        self._emit_camera_angles()
+
+    def reset_camera_orientation(self) -> None:
+        """Restore the default isometric orientation and fit model bounds."""
+        if self._plotter is None or self._displayed_grid is None:
+            return
+        self._plotter.view_isometric()
+        self._plotter.reset_camera()
+        self._plotter.render()
+        self._emit_camera_angles()
+
+    def fit_to_model(self) -> None:
+        """Fit the model in 3D without changing the viewing direction."""
+        if self._plotter is None or self._displayed_grid is None:
+            return
+        self._plotter.reset_camera()
+        self._plotter.render()
+        self._emit_camera_angles()
 
     def close_view(self) -> None:
         if self._plotter is not None:

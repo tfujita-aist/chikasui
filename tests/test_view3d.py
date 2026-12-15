@@ -47,3 +47,26 @@ def test_invalid_cell_heights_rejected():
     grid.botm[0, 0, 0] = 20.0
     with pytest.raises(ValueError, match="top/bottom"):
         grid_hexahedra(grid)
+
+
+def test_3d_reset_and_fit_have_distinct_camera_operations(qtbot):
+    from types import SimpleNamespace
+
+    from chikasui.gui.view3d import Model3DView
+
+    widget = Model3DView()
+    qtbot.addWidget(widget)
+    operations = []
+    widget._displayed_grid = object()
+    widget._plotter = SimpleNamespace(
+        view_isometric=lambda: operations.append("isometric"),
+        reset_camera=lambda: operations.append("fit"),
+        render=lambda: operations.append("render"),
+    )
+    widget._emit_camera_angles = lambda: None
+    widget.fit_to_model()
+    assert operations == ["fit", "render"]
+    operations.clear()
+    widget.reset_camera_orientation()
+    assert operations == ["isometric", "fit", "render"]
+    widget._plotter = None

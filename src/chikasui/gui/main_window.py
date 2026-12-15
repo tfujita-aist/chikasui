@@ -39,6 +39,7 @@ from chikasui.core.models import GridDefinition
 from chikasui.gui.background_tile_worker import (
     BackgroundTileWorker,
 )
+from chikasui.gui.dialogs.camera_orientation_dialog import CameraOrientationDialog
 from chikasui.gui.dialogs.color_scale_manager import (
     ColorScaleManagerDialog,
 )
@@ -99,6 +100,7 @@ from chikasui.spatial.transform import (
     transform_coordinates,
     transform_grid_extent,
 )
+from chikasui.visualization.camera_orientation import CameraAngles
 from chikasui.visualization.color_scale_library import (
     ColorScaleLibrary,
     ColorScaleLibraryError,
@@ -239,6 +241,7 @@ class MainWindow(QMainWindow):
         self.canvas.viewport_changed.connect(self._schedule_background_update)
         self.canvas.view_orientation_changed.connect(self._update_view_orientation_status)
         self._build_actions()
+        self.view3d.camera_changed.connect(self._update_3d_camera_status)
         self._restore_window_state()
         self._restore_display_state()
         if self.tile_provider_error:
@@ -1067,6 +1070,9 @@ class MainWindow(QMainWindow):
         self.view_3d_action.triggered.connect(lambda: self.set_display_mode("3d"))
         self.view_menu.addAction(self.view_2d_action)
         self.view_menu.addAction(self.view_3d_action)
+        self.camera_orientation_action = QAction("3D Camera Orientation...", self)
+        self.camera_orientation_action.setEnabled(False)
+        self.camera_orientation_action.triggered.connect(self.edit_3d_camera_orientation)
         self.main_toolbar.addAction(self.view_2d_action)
         self.main_toolbar.addAction(self.view_3d_action)
         self.view_menu.addSeparator()
@@ -1104,6 +1110,13 @@ class MainWindow(QMainWindow):
         self.reset_view_rotation_action = QAction("Reset View Orientation", self)
         self.reset_view_rotation_action.triggered.connect(self.reset_map_view_rotation)
         self.view_menu.addAction(self.reset_view_rotation_action)
+
+        self.view_menu.addSeparator()
+        self.view_menu.addAction(self.camera_orientation_action)
+        self.reset_3d_orientation_action = QAction("Reset 3D View Orientation", self)
+        self.reset_3d_orientation_action.setEnabled(False)
+        self.reset_3d_orientation_action.triggered.connect(self.reset_3d_view_orientation)
+        self.view_menu.addAction(self.reset_3d_orientation_action)
 
         self.cancel_window_selection_action = QAction(
             "Cancel Window Selection",
@@ -1492,6 +1505,25 @@ class MainWindow(QMainWindow):
 
         self.settings.sync()
 
+    def edit_3d_camera_orientation(self) -> None:
+        if self.tabs.currentWidget() is not self.view3d:
+            return
+        dialog = CameraOrientationDialog(self.view3d.current_camera_angles(), self)
+        if dialog.exec() == QDialog.Accepted:
+            self.view3d.set_camera_angles(dialog.angles())
+
+    def _update_3d_camera_status(self, angles: CameraAngles) -> None:
+        if self.tabs.currentWidget() is self.view3d:
+            self.view_orientation_label.setText(
+                f"3D | Azimuth: {angles.azimuth:.1f}° | "
+                f"Elevation: {angles.elevation:.1f}° | Roll: {angles.roll:.1f}°"
+            )
+
+    def reset_3d_view_orientation(self) -> None:
+        """Reset 3D camera orientation to the default isometric view."""
+        if self.tabs.currentWidget() is self.view3d:
+            self.view3d.reset_camera_orientation()
+
     def set_display_mode(self, mode: str) -> None:
         """Switch between the existing 2D canvas and the 3D model grid."""
         if mode == "2d":
@@ -1511,13 +1543,32 @@ class MainWindow(QMainWindow):
                 self.tabs.setCurrentWidget(self.canvas)
                 return
             self.view_3d_action.setChecked(True)
+            self.set_window_boundaries_action.setEnabled(False)
+            self.select_window_action.setEnabled(False)
+            self.rotate_view_action.setEnabled(False)
+            self.reset_view_rotation_action.setEnabled(False)
+            self.camera_orientation_action.setEnabled(self.view3d._plotter is not None)
+            self.reset_3d_orientation_action.setEnabled(self.view3d._plotter is not None)
+            if self.view3d._plotter is not None:
+                self._update_3d_camera_status(self.view3d.current_camera_angles())
         elif self.tabs.widget(index) is self.canvas:
             self.view_2d_action.setChecked(True)
+            self.set_window_boundaries_action.setEnabled(True)
+            self.select_window_action.setEnabled(True)
+            self.rotate_view_action.setEnabled(True)
+            self.reset_view_rotation_action.setEnabled(True)
+            self.camera_orientation_action.setEnabled(False)
+            self.reset_3d_orientation_action.setEnabled(False)
+            self._update_view_orientation_status(self.canvas.current_view_2d())
 
     def fit_map_to_model(
         self,
     ) -> None:
         """Fit the map to the full model or result extent."""
+        if self.tabs.currentWidget() is self.view3d:
+            self.view3d.fit_to_model()
+            return
+
         if self.model_grid is not None:
             if self._selected_tile_provider() is not None:
                 if self.model_grid.crs is None:
