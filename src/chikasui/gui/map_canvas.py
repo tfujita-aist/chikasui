@@ -41,6 +41,7 @@ from chikasui.spatial.transform import (
     transform_grid_centers,
     transform_grid_edges,
 )
+from chikasui.visualization.view_state import MapViewState, View2DState
 
 JAPANESE_FONT_FAMILIES = (
     "Hiragino Sans",
@@ -70,34 +71,6 @@ class CellInspection:
     selected: bool
 
 
-@dataclass(frozen=True)
-class MapViewState:
-    """Saved map-axis limits in the current display coordinates."""
-
-    xmin: float
-    xmax: float
-    ymin: float
-    ymax: float
-
-    def validate(self) -> None:
-        """Validate viewport limits, including inverted axes."""
-        values = (
-            self.xmin,
-            self.xmax,
-            self.ymin,
-            self.ymax,
-        )
-
-        if not all(np.isfinite(value) for value in values):
-            raise ValueError("Map viewport limits must be finite.")
-
-        if self.xmax == self.xmin:
-            raise ValueError("Map viewport X limits must differ.")
-
-        if self.ymax == self.ymin:
-            raise ValueError("Map viewport Y limits must differ.")
-
-
 class MapCanvas(FigureCanvasQTAgg):
     cell_inspected = Signal(object)
     viewport_changed = Signal(object)
@@ -117,6 +90,7 @@ class MapCanvas(FigureCanvasQTAgg):
         self._colorbar = None
         self._colorbar_axes = None
         self._viewport_key: tuple | None = None
+        self._view_2d = View2DState()
         self._attribution_font = _japanese_font_properties()
 
         # Reserve ordinary outer margins. The colorbar is attached
@@ -181,6 +155,14 @@ class MapCanvas(FigureCanvasQTAgg):
         self._background_image_artist = None
         self._background_attribution_artist = None
         self._background_opacity = 1.0
+
+    def current_view_2d(self) -> View2DState:
+        """Expose the current 2D view state without changing rendering."""
+        return View2DState(
+            plane=self._view_2d.plane,
+            rotation_degrees=self._view_2d.rotation_degrees,
+            viewport=self.current_viewport(),
+        )
 
     def current_viewport(
         self,

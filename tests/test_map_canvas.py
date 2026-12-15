@@ -35,6 +35,8 @@ from chikasui.visualization.colormaps import (
     ColorInterval,
     CustomColorScale,
 )
+from chikasui.visualization.view_state import MapViewState as SharedMapViewState
+from chikasui.visualization.view_state import ViewPlane
 
 
 def make_test_grid(
@@ -2097,3 +2099,22 @@ def test_rectangle_completion_does_not_emit_cancelled(
 
     assert len(finished) == 1
     assert cancelled == []
+
+
+def test_map_canvas_exposes_shared_2d_view_state(qtbot):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+    canvas.show_array(
+        np.arange(6).reshape(2, 3),
+        title="Shared view state",
+        contours=False,
+    )
+
+    state = canvas.current_view_2d()
+    assert state.plane is ViewPlane.TOP
+    assert state.rotation_degrees == 0.0
+    assert state.viewport == canvas.current_viewport()
+
+
+def test_map_canvas_uses_shared_viewport_class():
+    assert MapViewState is SharedMapViewState
