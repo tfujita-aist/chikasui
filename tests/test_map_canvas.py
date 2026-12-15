@@ -2153,6 +2153,42 @@ def test_start_selection_discards_pending_pan(qtbot):
     assert not canvas._mouse_dragging
 
 
+def test_2d_rotation_changes_artist_transform_and_status(qtbot):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+    canvas.show_array(np.arange(6).reshape(2, 3), title="Rotation", contours=False)
+    image = canvas.axes.images[0]
+    original = image.get_transform().transform((1.0, 0.0))
+    received = []
+    canvas.view_orientation_changed.connect(received.append)
+    canvas.set_view_rotation(90.0)
+    rotated = image.get_transform().transform((1.0, 0.0))
+    assert not np.allclose(rotated, original)
+    assert canvas.current_view_2d().rotation_degrees == pytest.approx(90.0)
+    assert len(received) == 1
+
+
+def test_2d_rotation_does_not_accumulate_transforms(qtbot):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+    canvas.show_array(np.arange(6).reshape(2, 3), title="Rotation", contours=False)
+    image = canvas.axes.images[0]
+    original = image.get_transform().transform((1.0, 0.0))
+    canvas.set_view_rotation(90.0)
+    canvas.set_view_rotation(0.0)
+    np.testing.assert_allclose(image.get_transform().transform((1.0, 0.0)), original)
+
+
+def test_2d_rotation_survives_redraw(qtbot):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+    values = np.arange(6).reshape(2, 3)
+    canvas.show_array(values, title="Before", contours=False)
+    canvas.set_view_rotation(45.0)
+    canvas.show_array(values + 1, title="After", contours=False)
+    assert canvas.current_view_2d().rotation_degrees == pytest.approx(45.0)
+
+
 def test_view_orientation_notification_uses_current_state(qtbot):
     canvas = MapCanvas()
     qtbot.addWidget(canvas)
@@ -2160,3 +2196,47 @@ def test_view_orientation_notification_uses_current_state(qtbot):
     canvas.view_orientation_changed.connect(received.append)
     canvas.notify_view_orientation_changed()
     assert received == [canvas.current_view_2d()]
+
+
+def test_shift_left_drag_rotates_without_panning(qtbot):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+    canvas.show_array(np.arange(6).reshape(2, 3), title="Shift rotation", contours=False)
+    before = canvas.current_viewport()
+    start = SimpleNamespace(
+        button=1,
+        inaxes=canvas.axes,
+        x=100.0,
+        y=100.0,
+        xdata=1.0,
+        ydata=1.0,
+        key="shift",
+    )
+    canvas._on_mouse_press(start)
+    assert canvas._rotation_drag_active
+    canvas._on_mouse_move(SimpleNamespace(x=160.0, y=100.0, inaxes=canvas.axes))
+    assert canvas.current_view_2d().rotation_degrees == pytest.approx(30.0)
+    assert canvas.current_viewport() == before
+    canvas._on_mouse_release(SimpleNamespace(button=1))
+    assert not canvas._rotation_drag_active
+
+
+def test_rectangle_mode_takes_priority_over_shift_drag(qtbot):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+    canvas.show_array(np.arange(6).reshape(2, 3), title="Rectangle priority", contours=False)
+    canvas.start_window_selection()
+    canvas._on_mouse_press(
+        SimpleNamespace(
+            button=1,
+            inaxes=canvas.axes,
+            x=100.0,
+            y=100.0,
+            xdata=1.0,
+            ydata=1.0,
+            key="shift",
+        )
+    )
+    assert not canvas._rotation_drag_active
+    assert canvas._window_selection_start == (1.0, 1.0)
+    canvas.cancel_window_selection()

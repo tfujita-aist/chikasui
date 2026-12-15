@@ -1079,6 +1079,14 @@ class MainWindow(QMainWindow):
 
         self.view_menu.addAction(self.select_window_action)
 
+        self.rotate_view_action = QAction("Rotate View...", self)
+        self.rotate_view_action.triggered.connect(self.rotate_map_view)
+        self.view_menu.addAction(self.rotate_view_action)
+
+        self.reset_view_rotation_action = QAction("Reset View Orientation", self)
+        self.reset_view_rotation_action.triggered.connect(self.reset_map_view_rotation)
+        self.view_menu.addAction(self.reset_view_rotation_action)
+
         self.cancel_window_selection_action = QAction(
             "Cancel Window Selection",
             self,
@@ -1552,6 +1560,25 @@ class MainWindow(QMainWindow):
             3000,
         )
 
+    def rotate_map_view(self) -> None:
+        """Set the 2D clockwise view rotation using a numeric input."""
+        current = self.canvas.current_view_2d().rotation_degrees
+        angle, accepted = QInputDialog.getDouble(
+            self,
+            "Rotate View",
+            "Clockwise rotation (degrees):",
+            current,
+            -360.0,
+            360.0,
+            2,
+        )
+        if accepted:
+            self.canvas.set_view_rotation(angle)
+
+    def reset_map_view_rotation(self) -> None:
+        """Restore the north-up 2D orientation."""
+        self.canvas.set_view_rotation(0.0)
+
     def toggle_window_selection(
         self,
         checked: bool,
@@ -2016,14 +2043,7 @@ class MainWindow(QMainWindow):
         if provider is None:
             raise ValueError("No tile provider is selected.")
 
-        viewport = self.canvas.current_viewport()
-
-        extent = (
-            viewport.xmin,
-            viewport.xmax,
-            viewport.ymin,
-            viewport.ymax,
-        )
+        extent = self.canvas.current_unrotated_extent()
 
         zoom = choose_zoom_for_extent(
             extent,

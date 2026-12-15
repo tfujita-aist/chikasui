@@ -1703,3 +1703,45 @@ def test_orientation_status_updates_from_canvas_signal(qtbot):
 def test_orientation_formatter_handles_side_and_negative_rotation():
     state = View2DState(plane=ViewPlane.SIDE, rotation_degrees=-15.25)
     assert format_view_orientation(state) == "2D Side | Rotation: -15.2°"
+
+
+def test_rotate_view_action_exists(qtbot):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert window.rotate_view_action.text() == "Rotate View..."
+    assert window.reset_view_rotation_action.text() == "Reset View Orientation"
+
+
+def test_rotate_view_numeric_input_applies_angle(qtbot, monkeypatch):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    monkeypatch.setattr(
+        "chikasui.gui.main_window.QInputDialog.getDouble",
+        lambda *args, **kwargs: (35.0, True),
+    )
+    applied = []
+    monkeypatch.setattr(window.canvas, "set_view_rotation", applied.append)
+    window.rotate_map_view()
+    assert applied == [35.0]
+
+
+def test_rotate_view_cancel_does_not_change_angle(qtbot, monkeypatch):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    monkeypatch.setattr(
+        "chikasui.gui.main_window.QInputDialog.getDouble",
+        lambda *args, **kwargs: (35.0, False),
+    )
+    applied = []
+    monkeypatch.setattr(window.canvas, "set_view_rotation", applied.append)
+    window.rotate_map_view()
+    assert applied == []
+
+
+def test_reset_view_rotation_uses_zero(qtbot, monkeypatch):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    applied = []
+    monkeypatch.setattr(window.canvas, "set_view_rotation", applied.append)
+    window.reset_map_view_rotation()
+    assert applied == [0.0]

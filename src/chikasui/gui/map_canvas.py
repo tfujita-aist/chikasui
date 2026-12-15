@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 import numpy as np
@@ -24,11 +24,13 @@ from matplotlib.patches import (
     Rectangle,
 )
 from matplotlib.ticker import MaxNLocator, MultipleLocator
+from matplotlib.transforms import Affine2D
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from PySide6.QtCore import (
     Qt,
     Signal,
 )
+from PySide6.QtWidgets import QApplication
 
 from chikasui.core.models import GridDefinition
 from chikasui.spatial.tile_mosaic import (
@@ -41,6 +43,11 @@ from chikasui.spatial.transform import (
     transform_coordinates,
     transform_grid_centers,
     transform_grid_edges,
+)
+from chikasui.visualization.view_rotation import (
+    normalize_rotation_degrees,
+    unrotate_points,
+    visible_unrotated_extent,
 )
 from chikasui.visualization.view_state import MapViewState, View2DState
 
@@ -70,6 +77,14 @@ class CellInspection:
     display_x: float
     display_y: float
     selected: bool
+
+
+def _shift_pressed(event) -> bool:
+    """Read the current Qt modifier state, with a Matplotlib fallback."""
+    if QApplication.keyboardModifiers() & Qt.ShiftModifier:
+        return True
+    key = getattr(event, "key", None)
+    return bool(key) and "shift" in str(key).lower().split("+")
 
 
 class MouseInteractionMode(StrEnum):
@@ -126,6 +141,10 @@ class MapCanvas(FigureCanvasQTAgg):
         self._pan_start_data: tuple[float, float] | None = None
 
         self._mouse_dragging = False
+        self._rotation_drag_active = False
+        self._rotation_drag_start_x = 0.0
+        self._rotation_drag_start_angle = 0.0
+        self._rotation_degrees_per_pixel = 0.5
 
         self._interaction_mode = MouseInteractionMode.NAVIGATE
 
@@ -177,6 +196,42 @@ class MapCanvas(FigureCanvasQTAgg):
         """Notify observers of the current 2D orientation state."""
         self.view_orientation_changed.emit(self.current_view_2d())
 
+    def set_view_rotation(self, clockwise_degrees: float) -> None:
+        """Rotate map artists without modifying their source coordinates."""
+        angle = normalize_rotation_degrees(clockwise_degrees)
+        self._view_2d = replace(self._view_2d, rotation_degrees=angle)
+        self._apply_map_artist_rotation()
+        self.notify_view_orientation_changed()
+        self.draw_idle()
+        if self._inspection_background_enabled:
+            self.viewport_changed.emit(self.current_viewport())
+
+    def _apply_map_artist_rotation(self) -> None:
+        """Apply one shared rotation to map data artists, not the colorbar."""
+        viewport = self.current_viewport()
+        center_x = (viewport.xmin + viewport.xmax) / 2.0
+        center_y = (viewport.ymin + viewport.ymax) / 2.0
+        rotation = Affine2D().rotate_deg_around(center_x, center_y, -self._view_2d.rotation_degrees)
+        artists = [*self.axes.images, *self.axes.collections]
+        if self._highlight_patch is not None:
+            artists.append(self._highlight_patch)
+        for artist in artists:
+            base = getattr(artist, "_chikasui_unrotated_transform", None)
+            if base is None:
+                base = artist.get_transform()
+                artist._chikasui_unrotated_transform = base
+            artist.set_transform(rotation + base)
+
+    def current_unrotated_extent(self) -> tuple[float, float, float, float]:
+        """Bounding box of source map coordinates visible after view rotation."""
+        viewport = self.current_viewport()
+        return visible_unrotated_extent(
+            (viewport.xmin, viewport.xmax, viewport.ymin, viewport.ymax),
+            center_x=(viewport.xmin + viewport.xmax) / 2.0,
+            center_y=(viewport.ymin + viewport.ymax) / 2.0,
+            clockwise_degrees=self._view_2d.rotation_degrees,
+        )
+
     def current_viewport(
         self,
     ) -> MapViewState:
@@ -212,6 +267,7 @@ class MapCanvas(FigureCanvasQTAgg):
             viewport.ymax,
         )
 
+        self._apply_map_artist_rotation()
         self.draw_idle()
 
         if notify:
@@ -289,6 +345,7 @@ class MapCanvas(FigureCanvasQTAgg):
         self._pan_start_data = None
         self._pan_start_viewport = None
         self._mouse_dragging = False
+        self._rotation_drag_active = False
         self._interaction_mode = MouseInteractionMode.SELECT_WINDOW
 
         self.setCursor(Qt.CrossCursor)
@@ -387,7 +444,7 @@ class MapCanvas(FigureCanvasQTAgg):
             viewport.ymin,
             viewport.ymax,
         )
-
+        self._apply_map_artist_rotation()
         self.draw_idle()
 
     def _remove_colorbar(self) -> None:
@@ -545,6 +602,7 @@ class MapCanvas(FigureCanvasQTAgg):
             if previous_viewport is not None:
                 self.set_viewport(previous_viewport)
 
+            self._apply_map_artist_rotation()
             self.draw_idle()
             return
 
@@ -761,6 +819,7 @@ class MapCanvas(FigureCanvasQTAgg):
         if previous_viewport is not None:
             self.set_viewport(previous_viewport)
 
+        self._apply_map_artist_rotation()
         self.draw_idle()
 
     @staticmethod
@@ -894,6 +953,16 @@ class MapCanvas(FigureCanvasQTAgg):
         if grid is None:
             return None
 
+        viewport = self.current_viewport()
+        unrotated_x, unrotated_y = unrotate_points(
+            display_x,
+            display_y,
+            center_x=(viewport.xmin + viewport.xmax) / 2.0,
+            center_y=(viewport.ymin + viewport.ymax) / 2.0,
+            clockwise_degrees=self._view_2d.rotation_degrees,
+        )
+        display_x = float(unrotated_x)
+        display_y = float(unrotated_y)
         world_x = display_x
         world_y = display_y
 
@@ -971,6 +1040,14 @@ class MapCanvas(FigureCanvasQTAgg):
         """Handle map panning or ordinary cell hovering."""
         if self._window_selection_active:
             self._update_window_rectangle(event)
+            return
+
+        if self._rotation_drag_active:
+            if event.x is not None:
+                delta_x = float(event.x) - self._rotation_drag_start_x
+                self.set_view_rotation(
+                    self._rotation_drag_start_angle + delta_x * self._rotation_degrees_per_pixel
+                )
             return
 
         if self._mouse_press_position is not None:
@@ -1063,6 +1140,16 @@ class MapCanvas(FigureCanvasQTAgg):
             self._finish_window_rectangle(event)
             return
 
+        if self._rotation_drag_active:
+            self._rotation_drag_active = False
+            self._mouse_press_position = None
+            self._pan_start_viewport = None
+            self._pan_start_data = None
+            self._mouse_dragging = False
+            self._last_hover_cell = None
+            self.viewport_changed.emit(self.current_viewport())
+            return
+
         if self._mouse_press_position is None:
             return
 
@@ -1141,6 +1228,14 @@ class MapCanvas(FigureCanvasQTAgg):
             or event.xdata is None
             or event.ydata is None
         ):
+            return
+
+        # Matplotlib uses event.key for modifiers held during mouse press.
+        # Only a left press with Shift starts rotation; ordinary press pans.
+        if _shift_pressed(event):
+            self._rotation_drag_active = True
+            self._rotation_drag_start_x = float(event.x)
+            self._rotation_drag_start_angle = self._view_2d.rotation_degrees
             return
 
         self._mouse_press_position = (
@@ -1401,6 +1496,7 @@ class MapCanvas(FigureCanvasQTAgg):
             zorder=20,
         )
         self.axes.add_patch(self._highlight_patch)
+        self._apply_map_artist_rotation()
         self.draw_idle()
 
     def _remove_highlight_patch(self) -> None:
