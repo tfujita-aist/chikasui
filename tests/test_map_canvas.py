@@ -16,6 +16,7 @@ from chikasui.gui.map_canvas import (
     FALLBACK_ATTRIBUTION,
     MapCanvas,
     MapViewState,
+    MouseInteractionMode,
     _colormap_with_opacity,
 )
 from chikasui.spatial.tile_mosaic import (
@@ -2118,3 +2119,35 @@ def test_map_canvas_exposes_shared_2d_view_state(qtbot):
 
 def test_map_canvas_uses_shared_viewport_class():
     assert MapViewState is SharedMapViewState
+
+
+def test_interaction_mode_defaults_to_navigation(qtbot):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+    assert canvas.interaction_mode is MouseInteractionMode.NAVIGATE
+    assert not canvas._window_selection_active
+
+
+def test_interaction_mode_selection_cancel_restores_navigation(qtbot):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+    canvas.start_window_selection()
+    assert canvas.interaction_mode is MouseInteractionMode.SELECT_WINDOW
+    assert canvas._window_selection_active
+    canvas.cancel_window_selection()
+    assert canvas.interaction_mode is MouseInteractionMode.NAVIGATE
+    assert not canvas._window_selection_active
+
+
+def test_start_selection_discards_pending_pan(qtbot):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+    canvas._mouse_press_position = (10.0, 20.0)
+    canvas._pan_start_data = (1.0, 2.0)
+    canvas._pan_start_viewport = MapViewState(0.0, 1.0, 0.0, 1.0)
+    canvas._mouse_dragging = True
+    canvas.start_window_selection()
+    assert canvas._mouse_press_position is None
+    assert canvas._pan_start_data is None
+    assert canvas._pan_start_viewport is None
+    assert not canvas._mouse_dragging

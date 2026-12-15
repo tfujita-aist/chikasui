@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
 
 import numpy as np
 from matplotlib import (
@@ -71,6 +72,13 @@ class CellInspection:
     selected: bool
 
 
+class MouseInteractionMode(StrEnum):
+    """Exclusive interaction mode for the 2D map canvas."""
+
+    NAVIGATE = "navigate"
+    SELECT_WINDOW = "select_window"
+
+
 class MapCanvas(FigureCanvasQTAgg):
     cell_inspected = Signal(object)
     viewport_changed = Signal(object)
@@ -118,7 +126,7 @@ class MapCanvas(FigureCanvasQTAgg):
 
         self._mouse_dragging = False
 
-        self._window_selection_active = False
+        self._interaction_mode = MouseInteractionMode.NAVIGATE
 
         self._window_selection_start: tuple[float, float] | None = None
 
@@ -253,6 +261,16 @@ class MapCanvas(FigureCanvasQTAgg):
             notify=True,
         )
 
+    @property
+    def interaction_mode(self) -> MouseInteractionMode:
+        """Return the current exclusive pointer interaction mode."""
+        return self._interaction_mode
+
+    @property
+    def _window_selection_active(self) -> bool:
+        """Compatibility accessor for existing selection behavior."""
+        return self._interaction_mode is MouseInteractionMode.SELECT_WINDOW
+
     def start_window_selection(
         self,
     ) -> None:
@@ -262,7 +280,11 @@ class MapCanvas(FigureCanvasQTAgg):
             self._window_selection_rectangle = None
 
         self._window_selection_start = None
-        self._window_selection_active = True
+        self._mouse_press_position = None
+        self._pan_start_data = None
+        self._pan_start_viewport = None
+        self._mouse_dragging = False
+        self._interaction_mode = MouseInteractionMode.SELECT_WINDOW
 
         self.setCursor(Qt.CrossCursor)
         self.draw_idle()
@@ -271,7 +293,7 @@ class MapCanvas(FigureCanvasQTAgg):
         self,
     ) -> None:
         """Clear rectangle-selection state without emitting signals."""
-        self._window_selection_active = False
+        self._interaction_mode = MouseInteractionMode.NAVIGATE
         self._window_selection_start = None
 
         if self._window_selection_rectangle is not None:
