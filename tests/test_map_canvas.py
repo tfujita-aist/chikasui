@@ -2151,3 +2151,12 @@ def test_start_selection_discards_pending_pan(qtbot):
     assert canvas._pan_start_data is None
     assert canvas._pan_start_viewport is None
     assert not canvas._mouse_dragging
+
+
+def test_view_orientation_notification_uses_current_state(qtbot):
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+    received = []
+    canvas.view_orientation_changed.connect(received.append)
+    canvas.notify_view_orientation_changed()
+    assert received == [canvas.current_view_2d()]

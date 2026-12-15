@@ -14,6 +14,7 @@ from chikasui.core.models import GridDefinition
 from chikasui.gui.main_window import (
     BACKGROUND_NONE_KEY,
     MainWindow,
+    format_view_orientation,
 )
 from chikasui.gui.map_canvas import (
     CellInspection,
@@ -36,6 +37,7 @@ from chikasui.spatial.tiles import (
 from chikasui.visualization.value_filter import (
     ValueFilterMode,
 )
+from chikasui.visualization.view_state import View2DState, ViewPlane
 
 
 def make_grid(
@@ -1671,3 +1673,33 @@ def test_escape_action_cancels_window_selection(
     assert not window.canvas._window_selection_active
     assert not window.select_window_action.isChecked()
     assert not window.cancel_window_selection_action.isEnabled()
+
+
+def test_orientation_status_starts_with_2d_top(qtbot):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert window.view_orientation_label.text() == "2D Top | Rotation: 0.0°"
+    assert window.view_orientation_label in window.statusBar().children()
+
+
+def test_orientation_status_survives_temporary_message(qtbot):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.statusBar().showMessage("Temporary message", 1000)
+    assert window.view_orientation_label.text() == "2D Top | Rotation: 0.0°"
+
+
+def test_orientation_status_updates_from_canvas_signal(qtbot):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.canvas._view_2d = View2DState(
+        plane=ViewPlane.FRONT,
+        rotation_degrees=30.0,
+    )
+    window.canvas.notify_view_orientation_changed()
+    assert window.view_orientation_label.text() == "2D Front | Rotation: 30.0°"
+
+
+def test_orientation_formatter_handles_side_and_negative_rotation():
+    state = View2DState(plane=ViewPlane.SIDE, rotation_degrees=-15.25)
+    assert format_view_orientation(state) == "2D Side | Rotation: -15.2°"

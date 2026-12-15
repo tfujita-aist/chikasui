@@ -82,6 +82,7 @@ class MouseInteractionMode(StrEnum):
 class MapCanvas(FigureCanvasQTAgg):
     cell_inspected = Signal(object)
     viewport_changed = Signal(object)
+    view_orientation_changed = Signal(object)
     window_selection_finished = Signal(object)
     window_selection_cancelled = Signal()
 
@@ -171,6 +172,10 @@ class MapCanvas(FigureCanvasQTAgg):
             rotation_degrees=self._view_2d.rotation_degrees,
             viewport=self.current_viewport(),
         )
+
+    def notify_view_orientation_changed(self) -> None:
+        """Notify observers of the current 2D orientation state."""
+        self.view_orientation_changed.emit(self.current_view_2d())
 
     def current_viewport(
         self,

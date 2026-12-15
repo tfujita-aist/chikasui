@@ -114,6 +114,7 @@ from chikasui.visualization.value_filter import (
     ValueVisibilityFilter,
     apply_value_visibility_filter,
 )
+from chikasui.visualization.view_state import View2DState
 
 WINDOW_STATE_VERSION = 1
 
@@ -177,6 +178,12 @@ SETTINGS_VALUE_FILTER_MINIMUM = "display/valueFilterMinimum"
 SETTINGS_VALUE_FILTER_MAXIMUM = "display/valueFilterMaximum"
 
 
+def format_view_orientation(state: View2DState) -> str:
+    """Format the 2D camera orientation for the status bar."""
+    state.validate()
+    return f"2D {state.plane.value.title()} | Rotation: {state.rotation_degrees:.1f}°"
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -229,6 +236,7 @@ class MainWindow(QMainWindow):
         self.process.finished.connect(self._run_finished)
         self._build_ui()
         self.canvas.viewport_changed.connect(self._schedule_background_update)
+        self.canvas.view_orientation_changed.connect(self._update_view_orientation_status)
         self._build_actions()
         self._restore_window_state()
         self._restore_display_state()
@@ -981,6 +989,10 @@ class MainWindow(QMainWindow):
         )
 
         self.setStatusBar(QStatusBar())
+        self.view_orientation_label = QLabel(self)
+        self.view_orientation_label.setObjectName("viewOrientationStatus")
+        self.statusBar().addPermanentWidget(self.view_orientation_label)
+        self._update_view_orientation_status(self.canvas.current_view_2d())
 
     def _build_actions(self) -> None:
         self.main_toolbar = QToolBar("Main", self)
@@ -2554,6 +2566,10 @@ class MainWindow(QMainWindow):
             self.result_summary_action.setEnabled(False)
             self.result_summary_cache = None
             QMessageBox.critical(self, "Cannot open result", str(exc))
+
+    def _update_view_orientation_status(self, state: View2DState) -> None:
+        """Update the permanent orientation label independently of messages."""
+        self.view_orientation_label.setText(format_view_orientation(state))
 
     def _show_cell_status(
         self,
