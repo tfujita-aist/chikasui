@@ -10,7 +10,7 @@ from PySide6.QtCore import (
     QThreadPool,
     QTimer,
 )
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -57,6 +57,7 @@ from chikasui.gui.map_canvas import (
     MapViewState,
 )
 from chikasui.gui.scientific_spinbox import ScientificDoubleSpinBox
+from chikasui.gui.view3d import Model3DView
 from chikasui.readers.detect import open_result
 from chikasui.readers.grid import (
     GridLoadError,
@@ -761,10 +762,13 @@ class MainWindow(QMainWindow):
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self.canvas, "Map")
+        self.view3d = Model3DView(self)
+        self._map_3d_tab_index = self.tabs.addTab(self.view3d, "3D")
         self.tabs.addTab(self.log, "Run log")
 
         # The map/log tabs occupy the central workspace.
         self.setCentralWidget(self.tabs)
+        self.tabs.currentChanged.connect(self._on_view_tab_changed)
 
         # Right-side properties panel.
         properties_panel = QWidget()
@@ -1052,6 +1056,20 @@ class MainWindow(QMainWindow):
         self.main_toolbar.addAction(self.stop_action)
 
         self.view_menu = self.menuBar().addMenu("&View")
+        self.view_mode_group = QActionGroup(self)
+        self.view_mode_group.setExclusive(True)
+        self.view_2d_action = QAction("2D View", self, checkable=True)
+        self.view_3d_action = QAction("3D View", self, checkable=True)
+        self.view_mode_group.addAction(self.view_2d_action)
+        self.view_mode_group.addAction(self.view_3d_action)
+        self.view_2d_action.setChecked(True)
+        self.view_2d_action.triggered.connect(lambda: self.set_display_mode("2d"))
+        self.view_3d_action.triggered.connect(lambda: self.set_display_mode("3d"))
+        self.view_menu.addAction(self.view_2d_action)
+        self.view_menu.addAction(self.view_3d_action)
+        self.main_toolbar.addAction(self.view_2d_action)
+        self.main_toolbar.addAction(self.view_3d_action)
+        self.view_menu.addSeparator()
 
         self.fit_map_action = QAction(
             "Fit to Model",
@@ -1474,6 +1492,28 @@ class MainWindow(QMainWindow):
 
         self.settings.sync()
 
+    def set_display_mode(self, mode: str) -> None:
+        """Switch between the existing 2D canvas and the 3D model grid."""
+        if mode == "2d":
+            self.tabs.setCurrentWidget(self.canvas)
+        elif mode == "3d":
+            self.tabs.setCurrentWidget(self.view3d)
+        else:
+            raise ValueError("Unknown display mode.")
+
+    def _on_view_tab_changed(self, index: int) -> None:
+        """Initialize 3D only when its tab is first selected."""
+        if index == self._map_3d_tab_index:
+            try:
+                self.view3d.show_grid(self.model_grid)
+            except (RuntimeError, ImportError) as exc:
+                self.statusBar().showMessage(str(exc), 8000)
+                self.tabs.setCurrentWidget(self.canvas)
+                return
+            self.view_3d_action.setChecked(True)
+        elif self.tabs.widget(index) is self.canvas:
+            self.view_2d_action.setChecked(True)
+
     def fit_map_to_model(
         self,
     ) -> None:
@@ -1786,6 +1826,7 @@ class MainWindow(QMainWindow):
         self._update_value_filter_controls()
 
     def closeEvent(self, event) -> None:
+        self.view3d.close_view()
         self._cancel_pending_background_update()
 
         self._save_display_state()
